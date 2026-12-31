@@ -1,0 +1,51 @@
+name: Обнови и пусни сайта
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 1 * * *'
+    - cron: '43 10 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.go.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Подреди файловете по папки
+        run: |
+          mkdir -p site/js site/vendor site/fonts
+          put() { d="$1"; shift; for f in "$@"; do if [ -f "$f" ]; then mv "$f" "$d/"; fi; done; }
+          put site/js app.js data.js planner.js rt.js
+          put site/vendor leaflet.js leaflet.css leaflet-LICENSE.txt
+          put site/fonts *.woff2 OFL-LICENSE.txt
+          put site index.html style.css sw.js robots.txt manifest.webmanifest icon.svg icon-192.png icon-512.png
+          test -f site/index.html
+      - name: Свали разписанието на София
+        run: node --max-old-space-size=4096 build.mjs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: go
+        uses: actions/deploy-pages@v4
+      - name: Дръж нощното обновяване включено
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/site.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
