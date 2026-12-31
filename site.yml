@@ -1,0 +1,40 @@
+name: Обнови и пусни сайта
+on:
+  push:
+    branches: [main, master]
+  schedule:
+    - cron: '17 1 * * *'   # всяка нощ, около 3-4 ч. българско време
+    - cron: '43 10 * * *'  # и веднъж през деня за всеки случай
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.go.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Свали разписанието на София
+        run: node --max-old-space-size=4096 build.mjs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - id: go
+        uses: actions/deploy-pages@v4
+      # GitHub спира нощните задачи след 60 дни без промени; това ги държи включени.
+      - name: Дръж нощното обновяване включено
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/site.yml/enable"
+        env: { GH_TOKEN: '${{ github.token }}' }

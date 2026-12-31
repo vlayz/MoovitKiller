@@ -1,0 +1,213 @@
+// Разписание: зареждане, часове в София, табло за спирка, търсене.
+import { live } from './rt.js';
+
+export let net = null, meta = null;
+export let stopById = new Map(), routeById = new Map();
+export let atStop = [];           // спирка -> [[шаблон, позиция], ...]
+export let routePats = [];        // линия -> [шаблони]
+export const TYPES = { 1: 'Метро', 0: 'Трамваи', 11: 'Тролеи', 3: 'Автобуси' };
+
+const fmtDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Sofia' });
+const fmtParts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Sofia', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+export const nowSec = () => Date.now() / 1000;
+export const dayOf = (sec) => fmtDay.format(sec * 1000).replaceAll('-', '');
+export const clock = (sec) => fmtParts.format(sec * 1000);
+export const shiftDay = (d, n) => new Date(Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6) + n)).toISOString().slice(0, 10).replaceAll('-', '');
+
+/** Начало на транспортния ден (по GTFS: обяд минус 12 часа), в секунди. */
+export function dayStart(d) {
+  const noonUtc = Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6), 12) / 1000;
+  const [h, m] = clock(noonUtc).split(':');
+  return noonUtc - ((+h - 12) * 3600 + +m * 60) - 43200;
+}
+/** 'YYYYMMDD' + 'HH:MM' софийско време -> секунди */
+export function sofiaTime(d, hm) {
+  const [h, m] = hm.split(':');
+  const guess = dayStart(d) + h * 3600 + m * 60;
+  const [h2, m2] = clock(guess).split(':');
+  let diff = (h * 60 + +m) - (h2 * 60 + +m2);
+  if (diff > 720) diff -= 1440; if (diff < -720) diff += 1440;
+  return guess + diff * 60;
+}
+
+async function json(path) {
+  const r = await fetch('data/' + path);
+  if (!r.ok) throw new Error(path + ' ' + r.status);
+  return r.json();
+}
+
+export async function loadNet() {
+  const m = await fetch('data/meta.json', { cache: 'no-cache' });
+  if (!m.ok) throw new Error('meta ' + m.status);
+  meta = await m.json();
+  net = await json('net.json?v=' + meta.v);
+  net.stops.forEach((s, i) => stopById.set(s[0], i));
+  net.routes.forEach((r, i) => routeById.set(r[0], i));
+  atStop = net.stops.map(() => []); routePats = net.routes.map(() => []);
+  net.patterns.forEach((p, i) => { routePats[p[0]].push(i); p[2].forEach((s, k) => atStop[s].push([i, k])); });
+  net.routes.forEach((r, i) => { r.key = i; });
+}
+
+const shapeCache = new Map();
+export function shapesOf(route) {
+  if (!shapeCache.has(route)) shapeCache.set(route, json(`shapes/${route}.json?v=${meta.v}`).catch((e) => { shapeCache.delete(route); throw e; }));
+  return shapeCache.get(route);
+}
+export function decodeLine(s) {
+  const out = []; let i = 0, a = 0, o = 0;
+  const next = () => { let r = 0, sh = 0, c; do { c = s.charCodeAt(i++) - 63; r |= (c & 31) << sh; sh += 5; } while (c >= 32); return r & 1 ? ~(r >> 1) : r >> 1; };
+  while (i < s.length) { a += next(); o += next(); out.push([a / 1e5, o / 1e5]); }
+  return out;
+}
+
+/* ---------- разписание за период ---------- */
+const dayCache = new Map();
+function loadDay(d) {
+  if (!meta.days.includes(d)) return Promise.resolve(null);
+  if (!dayCache.has(d)) dayCache.set(d, json(`day/${d}.json?v=${meta.v}`).then((j) => {
+    j.cum = j.prof.map((p) => { const a = new Int32Array(p.length + 1); p.forEach((x, i) => { a[i + 1] = a[i] + x * j.unit; }); return a; });
+    return j;
+  }).catch((e) => { dayCache.delete(d); throw e; }));
+  return dayCache.get(d);
+}
+
+const ttCache = new Map();
+/** Разписание около момента t: масив по шаблон {start, prof, id}, подредено по час. */
+export async function timetable(t = nowSec()) {
+  const d = dayOf(t), hour = +clock(t).slice(0, 2);
+  const list = [d];
+  if (hour < 5) list.unshift(shiftDay(d, -1));
+  if (hour >= 20) list.push(shiftDay(d, 1));
+  const key = list.join();
+  if (!ttCache.has(key)) {
+    const days = await Promise.all(list.map(loadDay));
+    const pats = net.patterns.map(() => ({ start: [], prof: [], id: [] })), trips = new Map();
+    days.forEach((D, k) => {
+      if (!D) return;
+      const base = dayStart(list[k]);
+      for (const [p, a] of D.pat) for (let i = 0; i < a.length; i += 3) {
+        pats[p].start.push(base + a[i] * D.unit); pats[p].prof.push(D.cum[a[i + 1]]); pats[p].id.push(a[i + 2]);
+      }
+    });
+    pats.forEach((P, p) => {
+      const ord = P.start.map((_, i) => i).sort((x, y) => P.start[x] - P.start[y]);
+      for (const f of ['start', 'prof', 'id']) P[f] = ord.map((i) => P[f][i]);
+      P.id.forEach((id, i) => { if (!trips.has(id)) trips.set(id, []); trips.get(id).push([p, i]); });
+      const n = net.patterns[p][2].length; P.min = new Int32Array(n).fill(1e9); P.max = new Int32Array(n);
+      for (const c of new Set(P.prof)) for (let i = 0; i < n; i++) { if (c[i] < P.min[i]) P.min[i] = c[i]; if (c[i] > P.max[i]) P.max[i] = c[i]; }
+    });
+    if (ttCache.size > 3) ttCache.clear();
+    ttCache.set(key, { pats, trips, empty: !trips.size });
+  }
+  return ttCache.get(key);
+}
+
+/** Кой запис от разписанието е този курс (един и същ номер може да се повтаря в различни дни). */
+export function findTrip(tt, id, near = nowSec()) {
+  const l = tt.trips.get(id);
+  if (!l) return null;
+  const mid = ([p, i]) => { const P = tt.pats[p], c = P.prof[i]; return Math.abs(P.start[i] + c[c.length - 1] / 2 - near); };
+  return l.reduce((a, b) => (mid(b) < mid(a) ? b : a));
+}
+
+/** Очаквани часове по спирки за курс: {t: час, live, passed, delay} */
+export function tripTimes(tt, p, i) {
+  const P = tt.pats[p], seq = net.patterns[p][2], c = P.prof[i], id = P.id[i];
+  const plan = seq.map((_, k) => P.start[i] + c[k]);
+  const u = live.trips.get(id), v = live.byTrip.get(id);
+  const res = { plan, t: plan.slice(), live: false, first: 0, delay: 0, cancelled: !!u?.cancelled, vehicle: v || null };
+  if (!u?.st.length || Math.abs(u.st[0][1] - plan[plan.length - 1]) > 4 * 3600) return res;
+  // Прогнозите са за последните u.st.length спирки; напасваме отзад напред.
+  let k = seq.length - 1, first = -1;
+  for (let j = u.st.length - 1; j >= 0; j--) {
+    let q = k; while (q >= 0 && net.stops[seq[q]][0] !== u.st[j][0]) q--;
+    if (q < 0) continue;
+    res.t[q] = u.st[j][1]; first = q; k = q - 1;
+  }
+  if (first < 0) return res;
+  for (let q = first + 1; q < seq.length; q++) if (res.t[q] < res.t[q - 1]) res.t[q] = res.t[q - 1];
+  if (v) { // превозното средство казва коя е следващата му спирка
+    for (let q = first; q < Math.min(first + 4, seq.length); q++) if (net.stops[seq[q]][0] === v.stop) { first = q; break; }
+    res.t[first] = Math.max(res.t[first], nowSec());
+    for (let q = first + 1; q < seq.length; q++) if (res.t[q] < res.t[q - 1]) res.t[q] = res.t[q - 1];
+  }
+  res.first = v ? first : 0; res.live = !!v; res.delay = v ? res.t[first] - plan[first] : 0;
+  if (!v) { res.t = plan.slice(); }
+  return res;
+}
+
+/** Следващи тръгвания от спирка, групирани по линия и посока. */
+export function board(tt, s, from = nowSec(), horizon = 5400) {
+  const groups = new Map();
+  for (const [p, k] of atStop[s]) {
+    const pat = net.patterns[p], P = tt.pats[p];
+    if (k === pat[2].length - 1) continue;
+    for (let i = 0; i < P.start.length; i++) {
+      const plan = P.start[i] + P.prof[i][k];
+      if (plan < from - 2400) continue;
+      if (plan > from + horizon) { if (P.start[i] + P.min[k] > from + horizon) break; continue; }
+      const T = tripTimes(tt, p, i);
+      if (T.cancelled || (T.live && k < T.first)) continue;
+      const t = T.t[k];
+      if (t < from - 20) continue;
+      const key = pat[0] + '|' + pat[1];
+      if (!groups.has(key)) groups.set(key, { route: pat[0], head: pat[1], deps: [] });
+      groups.get(key).deps.push({ t, plan, live: T.live, id: P.id[i], occ: T.vehicle?.occ, k });
+    }
+  }
+  const out = [...groups.values()];
+  for (const g of out) g.deps.sort((a, b) => a.t - b.t);
+  return out.sort((a, b) => a.deps[0].t - b.deps[0].t);
+}
+
+/* ---------- място ---------- */
+export function dist(a, b, c, d) { return Math.hypot((a - c) * 111200, (b - d) * 81700); }
+export function near(lat, lon, r, max = 99) {
+  const out = [];
+  for (let i = 0; i < net.stops.length; i++) {
+    const s = net.stops[i];
+    if (Math.abs(s[3] - lat) * 111200 > r) continue;
+    const d = dist(lat, lon, s[3], s[4]);
+    if (d <= r) out.push([i, d]);
+  }
+  return out.sort((a, b) => a[1] - b[1]).slice(0, max);
+}
+
+/* ---------- търсене: кирилица, латиница и шльокавица ---------- */
+const TR = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'j', з: 'z', и: 'i', й: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: '4', ш: '6', щ: '6t', ъ: 'a', ь: 'i', ю: 'iu', я: 'ia', ы: 'i', э: 'e', і: 'i' };
+export function fold(s) {
+  s = s.toLowerCase().replace(/[а-яі]/g, (c) => TR[c] ?? '');
+  return s.replace(/sht/g, '6t').replace(/sh/g, '6').replace(/ch/g, '4').replace(/zh/g, 'j').replace(/ts/g, 'c').replace(/kh/g, 'h').replace(/w/g, 'v')
+    .replace(/([a-z])y(?=[au])/g, '$1i').replace(/\by(?=[au])/g, 'i').replace(/[yq]/g, (c) => (c === 'q' ? 'ia' : 'i')).replace(/ii/g, 'i').replace(/x/g, 'h').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+let index = null;
+export function searchStops(q, max = 12) {
+  index ||= net.stops.map((s, i) => ({ i, f: ' ' + fold(s[2]), n: atStop[i].length }));
+  const words = fold(q).split(' ').filter(Boolean);
+  if (!words.length) return [];
+  const code = /^\d{1,4}$/.test(q.trim()) ? q.trim().padStart(4, '0') : null, out = [];
+  for (const e of index) {
+    let score = 0;
+    if (code && net.stops[e.i][1].padStart(4, '0') === code) score = 1000;
+    else if (words.every((w) => e.f.includes(' ' + w))) score = 100;
+    else if (words.every((w) => e.f.includes(w))) score = 40;
+    if (score) out.push([e.i, score + Math.min(e.n, 20) + (net.routes[net.patterns[atStop[e.i][0]?.[0]]?.[0]]?.[3] === 1 ? 30 : 0)]);
+  }
+  return out.sort((a, b) => b[1] - a[1]).slice(0, max).map((x) => x[0]);
+}
+export function searchRoutes(q) {
+  const f = fold(q).replace(/ /g, '');
+  if (!f || f.length > 5) return [];
+  return net.routes.map((r, i) => [i, fold(r[1])]).filter(([, n]) => n.startsWith(f)).sort((a, b) => a[1].length - b[1].length || a[1].localeCompare(b[1])).slice(0, 8).map((x) => x[0]);
+}
+
+/** Накъде отива транспортът от тази спирка (следващата спирка най-често). */
+export function towards(s) {
+  const c = new Map();
+  for (const [p, k] of atStop[s]) { const n = net.patterns[p][2][k + 1]; if (n != null) c.set(n, (c.get(n) || 0) + 1); }
+  const best = [...c].sort((a, b) => b[1] - a[1])[0];
+  return best ? net.stops[best[0]][2] : null;
+}
+export const linesAt = (s) => [...new Set(atStop[s].filter(([p, k]) => k < net.patterns[p][2].length - 1).map(([p]) => net.patterns[p][0]))]
+  .sort((a, b) => routeOrder(a) - routeOrder(b));
+export const routeOrder = (r) => ({ 1: 0, 0: 1, 11: 2, 3: 3 }[net.routes[r][3]] ?? 4) * 1e5 + (/^[NXE]/.test(net.routes[r][1]) ? 5e4 : 0) + (parseInt(net.routes[r][1].replace(/^\D+/, ''), 10) || 0);

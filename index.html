@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Спирка</title>
+<meta name="description" content="Градският транспорт в София на живо">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#14171c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map" aria-label="Карта"></div>
+<button id="locate" class="fab" aria-label="Моето място"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+<main id="panel" data-h="mid">
+  <button id="grip" aria-label="Разшири или свий панела"><i></i></button>
+  <nav id="tabs">
+    <a href="#/" data-tab="home">Маршрут</a>
+    <a href="#/stops" data-tab="stops">Спирки</a>
+    <a href="#/lines" data-tab="lines">Линии</a>
+    <a href="#/alerts" data-tab="alerts">Промени<b id="alertN" hidden></b></a>
+  </nav>
+  <div id="status" role="status" hidden></div>
+  <div id="view" tabindex="-1"><p class="empty">Зареждам разписанието…</p></div>
+</main>
+<script src="vendor/leaflet.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
