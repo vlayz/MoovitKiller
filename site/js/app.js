@@ -29,7 +29,7 @@ const OCC = { 0: 'празен', 1: 'много места', 2: 'малко ме
 
 /* ================= карта ================= */
 const map = L.map('map', { zoomControl: false, preferCanvas: true, minZoom: 10 }).setView(store.get('pos', [42.6977, 23.3219]), store.get('zoom', 14));
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> | <a href="https://photon.komoot.io/">Photon</a> | <a href="https://www.sofiatraffic.bg/">ЦГМ София</a> <a href="https://creativecommons.org/licenses/by/4.0/deed.bg">CC BY</a>' }).addTo(map);
 if (!mobile()) L.control.zoom({ position: 'topright' }).addTo(map);
 map.on('moveend', () => { const c = map.getCenter(); store.set('pos', [c.lat, c.lng]); store.set('zoom', map.getZoom()); drawStops(); drawBuses(); });
 const stopLayer = L.layerGroup().addTo(map), selLayer = L.layerGroup().addTo(map), busLayer = L.layerGroup().addTo(map), pinLayer = L.layerGroup().addTo(map);
@@ -161,7 +161,7 @@ const favs = () => store.get('favs', []);
 
 /* ================= общи парчета ================= */
 const stopItem = (s, right = '') => `<li><a class="it" href="#/stop/${encodeURIComponent(D.net.stops[s][0])}"><div><strong>${esc(sname(s))}</strong><small>${D.net.stops[s][1] ? '№ ' + esc(D.net.stops[s][1]) : ''}${D.towards(s) ? ' · към ' + esc(D.towards(s)) : ''}</small><span class="lns">${D.linesAt(s).slice(0, 12).map((r) => badge(r, 'sm')).join('')}</span></div>${right}</a></li>`;
-const foot = '<p class="foot">Данни за транспорта: <a href="https://www.sofiatraffic.bg/" target="_blank" rel="noopener">Център за градска мобилност</a> (CC BY 4.0). Търсене на адреси: <a href="https://photon.komoot.io/" target="_blank" rel="noopener">Photon</a>, OpenStreetMap. Личен проект, не е официален сайт.</p>';
+const foot = '<p class="foot">made by vlayyyyyyz</p>';
 function boardRows(groups, max = 99) {
   return groups.slice(0, max).map((g) => {
     const f = g.deps[0], more = g.deps.slice(1, 3).map((d) => { const m = mins(d.t); return m < 60 ? m : D.clock(d.t); });
