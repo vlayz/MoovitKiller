@@ -11,7 +11,7 @@ self.addEventListener('fetch', (e) => {
       const hit = await c.match(e.request); if (hit) return hit;
     }
     try {
-      const r = await fetch(e.request);
+      const r = await fetch(e.request, { cache: 'no-cache' }); // винаги пита за нова версия
       if (r.ok) {
         c.put(e.request, r.clone());
         if (u.pathname.endsWith('data/meta.json')) {
