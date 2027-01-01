@@ -55,10 +55,10 @@ if (net.stops.length < 5 || !count(dates[1])) throw new Error('Няма курс
 await rm(OUT, { recursive: true, force: true });
 await mkdir(new URL('shapes/', OUT), { recursive: true });
 await mkdir(new URL('day/', OUT), { recursive: true });
-const put = (n, o) => writeFile(new URL(n, OUT), JSON.stringify(o));
+const v = Date.now(), put = (n, o) => writeFile(new URL(n, OUT), JSON.stringify(o));
 const good = dates.filter((d) => count(d) > 0);
 await put('net.json', net);
 for (const [r, s] of Object.entries(shapes)) await put(`shapes/${r}.json`, s);
-for (const d of good) await put(`day/${d}.json`, days[d]);
-await put('meta.json', { v: Date.now(), days: good });
+for (const d of good) await put(`day/${d}.json`, { ...days[d], v });
+await put('meta.json', { v, days: good });
 console.log(`Готово: ${net.stops.length} спирки, ${net.routes.length} линии, ${count(dates[1])} курса днес, ${good.length} дни.`);

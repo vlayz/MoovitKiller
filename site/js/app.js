@@ -27,7 +27,7 @@ const mins = (t) => Math.floor((t - D.nowSec()) / 60);
 const when = (t) => { const m = mins(t); return m < 1 ? '<b>сега</b>' : m < 60 ? `<b>${m}</b><i>мин</i>` : `<b>${D.clock(t)}</b>`; };
 const dur = (s) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? m + ' мин' : `${Math.floor(m / 60)} ч ${m % 60} мин`; };
 const meters = (m) => (m < 950 ? Math.round(m / 10) * 10 + ' м' : (m / 1000).toFixed(1).replace('.', ',') + ' км');
-const lateTxt = (d) => (d >= 90 ? `<span class="lt">закъснява ${Math.round(d / 60)} мин</span>` : d <= -90 ? `<span class="lt">подранява ${Math.round(-d / 60)} мин</span>` : '<span class="on">навреме</span>');
+const lateTxt = (d) => (d >= 60 ? `<span class="lt">закъснява ${Math.round(d / 60)} мин</span>` : d <= -60 ? `<span class="lt">подранява ${Math.round(-d / 60)} мин</span>` : '<span class="on">навреме</span>');
 const OCC = { 0: 'празен', 1: 'много места', 2: 'малко места', 3: 'само правостоящи', 4: 'претъпкан', 5: 'пълен', 6: 'не качва' };
 
 /* ================= карта ================= */
@@ -77,7 +77,7 @@ function drawBuses() {
   const small = map.getZoom() < 14 && focusRoute == null, b = map.getBounds().pad(0.3), seen = new Set(), now = D.nowSec();
   for (const v of live.vehicles) {
     const r = D.routeById.get(v.route);
-    if (r == null || now - v.ts > 300) continue;
+    if (r == null || now - v.ts > 120) continue;
     if (focusTrip ? v.trip !== focusTrip : focusRoute != null && r !== focusRoute) continue;
     if (!b.contains([v.lat, v.lon])) continue;
     seen.add(v.id);
@@ -93,7 +93,7 @@ function drawBuses() {
       o.lat = v.lat; o.lon = v.lon; o.m.setLatLng([v.lat, v.lon]);
     }
     o.trip = v.trip;
-    const el = o.m.getElement(); el.classList.toggle('dot', small); el.classList.toggle('sel', !!focusTrip);
+    const el = o.m.getElement(); el.classList.toggle('dot', small); el.classList.toggle('sel', !!focusTrip); el.classList.toggle('old', now - v.ts > 40);
   }
   for (const [id, o] of buses) if (!seen.has(id)) { busLayer.removeLayer(o.m); buses.delete(id); }
 }
@@ -121,7 +121,7 @@ function locate(quiet) {
   return new Promise((ok) => {
     if (!navigator.geolocation) { if (!quiet) say('Този браузър не дава местоположение.'); return ok(null); }
     navigator.geolocation.getCurrentPosition((p) => {
-      me = { lat: p.coords.latitude, lon: p.coords.longitude, name: 'Моето място', me: true };
+      me = { lat: p.coords.latitude, lon: p.coords.longitude, name: 'Моето място', me: true, at: Date.now() };
       if (meMark) meMark.setLatLng([me.lat, me.lon]); else meMark = L.marker([me.lat, me.lon], { interactive: false, icon: L.divIcon({ className: 'you', iconSize: [18, 18] }) }).addTo(map);
       ok(me);
     }, () => { if (!quiet) say('Няма достъп до местоположението. Разреши го от настройките на браузъра.'); ok(null); }, { enableHighAccuracy: true, timeout: 9000, maximumAge: 30000 });
@@ -132,7 +132,7 @@ $('#locate').onclick = async () => { const p = await locate(); if (p) { flyTo(p.
 let sayT;
 function say(t, ms = 5000) { const s = $('#status'); clearTimeout(sayT); s.textContent = t; s.hidden = !t; if (ms) sayT = setTimeout(() => { s.hidden = true; netStatus(); }, ms); }
 function netStatus() {
-  if ((live.failed && Date.now() - live.vAt > 60000) || (live.tAt && !document.hidden && wanted() && Date.now() - live.tAt > 120000)) say('Няма връзка с живите данни. Часовете са по разписание.', 0);
+  if ((live.failed && Date.now() - live.vAt > 60000) || (live.tFailed && live.tAt && !document.hidden && wanted() && Date.now() - live.tAt > 120000)) say('Няма връзка с живите данни. Часовете са по разписание.', 0);
   else if (!$('#status').hidden && $('#status').textContent.startsWith('Няма връзка')) $('#status').hidden = true;
 }
 
@@ -159,11 +159,16 @@ async function render() {
     if (my === token) view.innerHTML = err('Това не се зареди. Провери интернета и опитай пак.') + '<button class="txt" data-retry>Опитай пак</button>';
   }
 }
-let depth = 0;
-addEventListener('hashchange', () => { depth++; render(); });
+// поредният номер на екрана се пази в историята, за да работи „назад“ и след бутона на телефона
+// не пренаписваме екрана, докато пръстът е върху него
+let down = false;
+addEventListener('pointerdown', () => { down = true; }, true);
+for (const e of ['pointerup', 'pointercancel']) addEventListener(e, () => setTimeout(() => { down = false; }, 300), true);
+let depth = history.state?.n || 0;
+addEventListener('hashchange', () => { if (history.state?.n == null) history.replaceState({ n: depth + 1 }, ''); depth = history.state.n; render(); });
 view.addEventListener('click', (e) => {
-  if (e.target.closest('[data-back]')) { if (depth > 0) { depth -= 2; history.back(); } else go(tab === 'lines' ? '#/lines' : tab === 'stops' ? '#/stops' : '#/'); }
-  if (e.target.closest('[data-retry]')) render();
+  if (e.target.closest('[data-back]')) { if (depth > 0) history.back(); else go(tab === 'lines' ? '#/lines' : tab === 'stops' ? '#/stops' : '#/'); }
+  if (e.target.closest('[data-retry]')) location.reload();
   const sh = e.target.closest('[data-share]');
   if (sh) share(sh.dataset.share);
   const f = e.target.closest('[data-fav]');
@@ -177,14 +182,19 @@ const favs = () => store.get('favs', []);
 /* ================= общи парчета ================= */
 const stopItem = (s, right = '') => `<li><a class="it" href="#/stop/${encodeURIComponent(D.net.stops[s][0])}"><div><strong>${esc(sname(s))}</strong><small>${D.net.stops[s][1] ? '№ ' + esc(D.net.stops[s][1]) : ''}${D.towards(s) ? ' · към ' + esc(D.towards(s)) : ''}</small><span class="lns">${D.linesAt(s).slice(0, 12).map((r) => badge(r, 'sm')).join('')}</span></div>${right}</a></li>`;
 const foot = () => `<p class="foot">made by vlayyyyyyz</p>`;
+/** Часът; ако има разлика, старият е зачеркнат в червено до новия. */
+const moved = (t, plan) => Math.abs(t - plan) >= 60 && D.clock(t) !== D.clock(plan);
+const clk = (t, plan) => `${moved(t, plan) ? `<s aria-label="по разписание ${D.clock(plan)}">${D.clock(plan)}</s> ` : ''}${D.clock(t)}`;
 function boardRows(groups, max = 99) {
   return groups.slice(0, max).map((g) => {
     const f = g.deps[0], more = g.deps.slice(1, 3).map((d) => { const m = mins(d.t); return m < 60 ? m : D.clock(d.t); });
-    const late = f.live ? f.t - f.plan : 0;
-    const info = [f.live ? f.noPlan ? 'на живо' : (Math.abs(late) >= 90 ? (late > 0 ? `закъснява ${Math.round(late / 60)} мин` : `подранява ${Math.round(-late / 60)} мин`) : 'навреме') : `по разписание, ${D.clock(f.t)}${f.lost ? ' · няма GPS, може да не дойде' : ''}`, f.live && OCC[f.occ]].filter(Boolean).join(' · ');
-    return `<a class="r" href="#/trip/${encodeURIComponent(f.id)}">${badge(g.route)}<div class="to"><span>${esc(g.head)}</span><small>${info}</small></div><div class="tm ${f.live ? 'live' : ''}">${when(f.t)}${more.length ? `<small>после ${more.join(', ')}</small>` : ''}</div></a>`;
+    const plan = f.live && !f.noPlan ? f.plan : f.t, diff = moved(f.t, plan), was = mins(plan), m = mins(f.t);
+    const state = !f.live ? (f.lost ? 'няма GPS, може да не дойде' : 'по разписание') : f.here ? '<span class="on">на спирката е</span>' : f.noPlan ? '<span class="on">на живо</span>' : diff ? lateTxt(f.t - plan) : '<span class="on">навреме</span>';
+    return `<a class="r" href="#/trip/${encodeURIComponent(f.id)}">${badge(g.route)}<div class="to"><span>${esc(g.head)}</span><small>тръгва в <b class="dep">${clk(f.t, plan)}</b></small><small>${[state, f.live && OCC[f.occ]].filter(Boolean).join(' · ')}</small></div><div class="tm ${f.live ? 'live' : ''}">${diff && was !== m && was >= 1 && was < 60 && m < 60 ? `<s aria-label="беше ${was}">${was}</s>` : ''}${when(f.t)}${more.length ? `<small>после ${more.join(', ')}</small>` : ''}</div></a>`;
   }).join('');
 }
+/** Сменя съдържанието само ако е различно, за да не се губят натискания. Връща дали е сменено. */
+const put = (el, h) => { if (el.$h === h) return false; el.$h = h; el.innerHTML = h; return true; };
 
 /* ================= начало: маршрут ================= */
 const stopPlace = (i) => ({ lat: D.net.stops[i][3], lon: D.net.stops[i][4], name: sname(i), stop: i });
@@ -215,7 +225,7 @@ function bindQuick() {
     b.disabled = false;
     if (!b.isConnected) return;
     trip.to = to; $('#t').value = to.name;
-    if (!from) { trip.from = null; $('#f').value = ''; $('#f').focus(); return say('Не виждам къде си. Напиши откъде тръгваш.'); }
+    if (!from) { trip.from = null; $('#f').value = ''; $('#more')?.click(); $('#f').focus(); return say('Не виждам къде си. Напиши откъде тръгваш.'); }
     if (D.dist(from.lat, from.lon, to.lat, to.lon) < 120) return say(`Вече си на това място: ${to.name}.`);
     trip.from = from; readWhen(); startPlan();
   }; });
@@ -237,27 +247,38 @@ async function placePage(ok, k) {
 
 async function home(ok) {
   trip.mode = 'now';
-  view.innerHTML = `<h1 style="margin-bottom:12px">Накъде?</h1>${odForm()}<div id="sug" class="sug"></div>${quickRow()}<div id="rest"></div>`;
+  if (!trip.from || trip.from.me) trip.from = me; // най-често тръгваш оттам, където си
+  view.innerHTML = `<h1 style="margin-bottom:12px">Къде отиваш?</h1>${odForm(!trip.from || trip.from.me)}<div id="sug" class="sug"></div>${quickRow()}<div id="rest"></div>`;
   bindForm(); bindQuick();
   const rest = $('#rest');
   const tt = await D.timetable();
   if (!ok()) return;
+  let asking = false;
+  const table = (s, extra = '') => { const b = D.board(tt, s); return `<h2 class="sh"><a href="#/stop/${encodeURIComponent(D.net.stops[s][0])}">${esc(sname(s))}<small>${D.towards(s) ? 'към ' + esc(D.towards(s)) : ''}${extra}</small></a></h2>${b.length ? `<div class="board">${boardRows(b, 4)}</div>` : err('Няма тръгвания в следващия час и половина.')}`; };
   const paint = () => {
     const f = favs().map((id) => D.stopById.get(id)).filter((x) => x != null);
+    const close = me ? D.near(me.lat, me.lon, 700, 12).filter(([s]) => !f.includes(s) && D.linesAt(s).length).slice(0, 3) : [];
     const rec = store.get('recent', []);
-    rest.innerHTML = (f.length ? f.map((s) => { const b = D.board(tt, s); return `<h2><a href="#/stop/${encodeURIComponent(D.net.stops[s][0])}">${esc(sname(s))}</a></h2>${b.length ? `<div class="board">${boardRows(b, 4)}</div>` : err('Няма тръгвания в следващия час и половина.')}`; }).join('')
-      : '<h2>Любими спирки</h2>' + err('Отвори спирка и натисни звездата. После ще виждаш таблото ѝ направо тук.'))
+    const h = (f.length ? '<h2 class="sec">Любими спирки</h2>' + f.map((s) => table(s)).join('') : '')
+      + '<h2 class="sec">Спирки до теб</h2>' + (me ? close.map(([s, d]) => table(s, ` · ${meters(d)}`)).join('') || err(f.length ? 'Няма други спирки наблизо.' : 'Наблизо няма спирки.') : `<button class="near" data-near${asking ? ' disabled' : ''}>${I.me}<span>${asking ? 'Търся те…' : 'Покажи автобусите до мен'}</span></button>`)
+      + (f.length ? '' : '<p class="key">Натисни звездата на някоя спирка и тя винаги ще е най-отгоре тук.</p>')
       + (rec.length ? `<h2>Скорошни маршрути</h2><ul class="list">${rec.map((r, i) => `<li><button class="it" data-rec="${i}"><div><strong>${esc(r[1].name)}</strong><small>от ${esc(r[0].name)}</small></div></button></li>`).join('')}</ul>` : '') + foot();
+    if (!put(rest, h)) return;
     $$('[data-rec]', rest).forEach((x) => { x.onclick = () => { [trip.from, trip.to] = rec[x.dataset.rec]; readWhen(); startPlan(); }; });
+    if ($('[data-near]', rest)) $('[data-near]', rest).onclick = () => find(false);
   };
+  const find = async (quiet) => { asking = true; paint(); const p = await locate(quiet); asking = false; if (!ok()) return; if (p && !trip.from) { trip.from = p; if (!$('#f').value) $('#f').value = p.name; } paint(); };
   paint(); refresh = paint;
+  // ако вече е разрешено, не караме човека да натиска
+  const allowed = await navigator.permissions?.query({ name: 'geolocation' }).then((x) => x.state === 'granted').catch(() => false);
+  if (ok() && allowed && (!me || Date.now() - me.at > 60000)) find(true);
 }
 
-function odForm() {
+function odForm(easy = false) {
   const days = D.meta.days.filter((d) => d >= D.dayOf(D.nowSec())), names = new Intl.DateTimeFormat('bg', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
   const lab = (d, i) => (i === 0 ? 'днес' : i === 1 ? 'утре' : names.format(Date.UTC(+d.slice(0, 4), d.slice(4, 6) - 1, +d.slice(6))));
-  return `<form id="od" autocomplete="off"><div class="od"><label for="f">От</label><input id="f" placeholder="Адрес, място или спирка" value="${esc(trip.from?.name || '')}" enterkeyhint="search"><div class="sep"></div><label for="t">До</label><input id="t" placeholder="Адрес, място или спирка" value="${esc(trip.to?.name || '')}" enterkeyhint="search"><button type="button" class="ib swap" aria-label="Размени от и до">${I.swap}</button></div>
-  <div class="when"><select id="mode" aria-label="Кога"><option value="now">Тръгвам сега</option><option value="at"${trip.mode === 'at' ? ' selected' : ''}>Тръгвам в</option></select><span id="at" ${trip.mode === 'at' ? '' : 'hidden'}><select id="day" aria-label="Ден">${days.map((d, i) => `<option value="${d}"${trip.day === d ? ' selected' : ''}>${lab(d, i)}</option>`).join('')}</select> <input type="time" id="time" aria-label="Час" value="${trip.time || D.clock(D.nowSec())}"></span><button class="cta">Търси</button></div></form>`;
+  return `<form id="od" autocomplete="off"${easy ? ' class="easy"' : ''}><div class="od"><label for="f">От</label><input id="f" placeholder="Адрес, място или спирка" value="${esc(trip.from?.name || '')}" enterkeyhint="search"><div class="sep"></div><label for="t">До</label><input id="t" placeholder="${easy ? 'Напиши адрес, място или спирка' : 'Адрес, място или спирка'}" value="${esc(trip.to?.name || '')}" enterkeyhint="search"><button type="button" class="ib swap" aria-label="Размени от и до">${I.swap}</button></div>
+  <div class="when"><select id="mode" aria-label="Кога"><option value="now">Тръгвам сега</option><option value="at"${trip.mode === 'at' ? ' selected' : ''}>Тръгвам в</option></select><span id="at" ${trip.mode === 'at' ? '' : 'hidden'}><select id="day" aria-label="Ден">${days.map((d, i) => `<option value="${d}"${trip.day === d ? ' selected' : ''}>${lab(d, i)}</option>`).join('')}</select> <input type="time" id="time" aria-label="Час" value="${trip.time || D.clock(D.nowSec())}"></span><button class="cta">Търси</button></div>${easy ? '<button type="button" class="txt" id="more">От друго място или в друг час</button>' : ''}</form>`;
 }
 
 let sugT, sugN = 0;
@@ -289,7 +310,11 @@ function bindForm() {
   const F = $('#f'), T = $('#t'), sug = $('#sug');
   if (!trip.from && me) { trip.from = me; F.value = me.name; }
   const side = (inp) => (inp === F ? 'from' : 'to');
-  const choose = (inp, p) => { trip[side(inp)] = p; if (inp === F) trip.picked = true; inp.value = p.name; sug.innerHTML = ''; picking = null; const o = inp === F ? T : F; if (trip.from && trip.to) { readWhen(); startPlan(); } else o.focus(); };
+  const choose = (inp, p) => { trip[side(inp)] = p; if (inp === F) trip.picked = true; inp.value = p.name; sug.innerHTML = ''; picking = null; const o = inp === F ? T : F; if (trip.from && trip.to) { readWhen(); startPlan(); } else if (o === F) fromMe(); else o.focus(); };
+  const open = () => { $('#od').classList.remove('easy'); $('#more')?.remove(); };
+  if ($('#more')) $('#more').onclick = () => { open(); F.focus(); };
+  // „От“ е празно: тръгваме оттам, където е човекът
+  const fromMe = async () => { const p = await locate(true); if (!F.isConnected) return; if (p) { trip.from = p; F.value = p.name; readWhen(); return startPlan(); } open(); say('Не виждам къде си. Напиши откъде тръгваш.'); F.focus(); };
   const suggest = (inp) => suggestInto(sug, inp.value, (p) => choose(inp, p));
   for (const inp of [F, T]) {
     inp.onfocus = () => { inp.select(); if (mobile()) height('full'); suggest(inp); };
@@ -302,11 +327,12 @@ function bindForm() {
     readWhen();
     for (const inp of [F, T]) if (!trip[side(inp)]) {
       const q = inp.value.trim();
-      if (!q) return inp.focus();
+      if (!q) { if (inp === F) { if (trip.to || T.value.trim()) continue; return T.focus(); } return inp.focus(); }
       const s = D.searchStops(q, 1), p = s.length ? stopPlace(s[0]) : (await geocode(q).catch(() => []))[0];
       if (!p) return say(`Не намирам „${q}“. Избери място от списъка.`);
       trip[side(inp)] = p;
     }
+    if (!trip.from) return fromMe();
     startPlan();
   };
 }
@@ -323,8 +349,10 @@ function pickPoint(p) { const f = picking; picking = null; f(p); }
 map.on('click', (e) => { if (picking) pickPoint({ lat: e.latlng.lat, lon: e.latlng.lng, name: 'Точка на картата' }); });
 
 const enc = (p) => [p.lat.toFixed(5), p.lon.toFixed(5), p.name].join('~');
-const decP = (q) => { const [a, o, ...n] = (q || '').split('~'); if (!+a || !+o) return null; const p = { lat: +a, lon: +o, name: n.join('~') || 'Точка на картата' }, s = D.near(p.lat, p.lon, 3).find(([i]) => sname(i) === p.name); if (s) p.stop = s[0]; return p; };
-function startPlan() {
+const decP = (q) => { const [a, o, ...n] = (q || '').split('~'); if (!+a || !+o) return null; const p = { lat: +a, lon: +o, name: n.join('~') || 'Точка на картата' }; if (p.name === 'Моето място') p.me = true; const s = D.near(p.lat, p.lon, 3).find(([i]) => sname(i) === p.name); if (s) p.stop = s[0]; return p; };
+async function startPlan() {
+  // ако мястото е старо, питаме пак: може вече да си другаде
+  for (const k of ['from', 'to']) if (trip[k].me && Date.now() - (trip[k].at || 0) > 60000) { const h = location.hash, p = await locate(true); if (location.hash !== h || !trip.from || !trip.to) return; if (p) trip[k] = p; }
   const { from, to } = trip; trip.picked = false;
   if (!from.me && !to.me) store.set('recent', [[from, to], ...store.get('recent', []).filter((r) => r[0].name !== from.name || r[1].name !== to.name)].slice(0, 5));
   const q = new URLSearchParams({ f: enc(from), t: enc(to) });
@@ -335,8 +363,9 @@ function startPlan() {
 async function resultsPage(ok) {
   const q = new URLSearchParams(location.hash.split('?')[1] || ''), from = decP(q.get('f')), to = decP(q.get('t'));
   if (!from || !to) return go('#/');
-  if (trip.from?.name !== from.name) trip.from = from;
-  if (trip.to?.name !== to.name) trip.to = to;
+  // сравняваме и координатите: „Точка на картата“ може да е друга точка
+  if (!trip.from || enc(trip.from) !== enc(from)) trip.from = from;
+  if (!trip.to || enc(trip.to) !== enc(to)) trip.to = to;
   const later = q.get('d') && q.get('h');
   trip.mode = later ? 'at' : 'now'; if (later) { trip.day = q.get('d'); trip.time = q.get('h'); }
   height('mid');
@@ -352,7 +381,7 @@ async function resultsPage(ok) {
     $('#res').innerHTML = (walkOnly ? `<p class="warn" style="margin:14px 0 0">Пеша: ${dur(walkOnly.secs)}, ${meters(walkOnly.meters)}</p>` : '')
       + (res.length ? `<ul class="list">${res.map((j, i) => {
         const f = j.legs[0], ch = j.legs.length - 1;
-        return `<li><button class="opt" data-j="${i}"><div class="a"><b>${D.clock(j.leave)} – ${D.clock(j.arrive)}</b><span>${dur(j.arrive - j.leave)}</span></div><div class="b">${j.legs.map((l) => badge(D.net.patterns[l.p][0])).join('<span aria-label="после">›</span>')}</div><small>${ch ? (ch === 1 ? '1 смяна' : ch + ' смени') : 'Без смяна'} · ${dur(j.walkA + j.walkB)} пеша · ${f.live ? 'от' : 'в ' + D.clock(f.dep) + ' от'} ${esc(sname(D.net.patterns[f.p][2][f.a]))}${f.live ? ` след <span class="on">${Math.max(0, mins(f.dep))} мин</span>` : ''}</small></button></li>`;
+        return `<li><button class="opt" data-j="${i}"><div class="a"><b>${D.clock(j.leave)} – ${D.clock(j.arrive)}</b><span>${dur(j.arrive - j.leave)}</span></div><div class="b">${j.legs.map((l) => badge(D.net.patterns[l.p][0])).join('<span aria-label="после">›</span>')}</div><small>${ch ? (ch === 1 ? '1 смяна' : ch + ' смени') : 'Без смяна'} · ${dur(j.walkA + j.walkB)} пеша · в ${clk(f.dep, f.live && !f.noPlan ? f.plan : f.dep)} от ${esc(sname(D.net.patterns[f.p][2][f.a]))}${f.live ? ` след <span class="on">${Math.max(0, mins(f.dep))} мин</span>` : ''}</small></button></li>`;
       }).join('')}</ul>` : `<p class="empty" style="margin-top:14px">${tt.empty ? 'За този ден още няма разписание.' : 'Няма връзка с транспорт по това време. Пробвай друг час.'}</p>`);
     $$('[data-j]').forEach((b) => { b.onclick = () => detail(res[b.dataset.j]); });
   };
@@ -362,7 +391,7 @@ async function resultsPage(ok) {
     steps.push(`<li class="w"><time>${D.clock(j.leave)}</time><strong>${esc(trip.from.name)}</strong><p class="sub">${j.walkA > 20 ? `Пеша ${dur(j.walkA)} до спирка ${S(seqOf(j.legs[0])[j.legs[0].a])}` : 'Ти си на спирката'}</p></li>`);
     j.legs.forEach((l, i) => {
       const r = D.net.patterns[l.p][0], n = l.b - l.a, seq = seqOf(l), nx = j.legs[i + 1];
-      steps.push(`<li class="leg" style="--c:#${D.net.routes[r][4]}"><time>${D.clock(l.dep)}</time><strong>${S(seq[l.a])}</strong><a class="ro" href="#/trip/${encodeURIComponent(l.id)}">${badge(r)}<span>към ${esc(D.net.patterns[l.p][1])}</span></a><small class="sub">${n === 1 ? '1 спирка' : n + ' спирки'}, ${dur(l.arr - l.dep)} · ${l.live ? (l.noPlan ? '<span class="on">на живо</span>' : lateTxt(l.delay)) : 'по разписание'}</small></li>`);
+      steps.push(`<li class="leg" style="--c:#${D.net.routes[r][4]}"><time>${clk(l.dep, l.live && !l.noPlan ? l.plan : l.dep)}</time><strong>${S(seq[l.a])}</strong><a class="ro" href="#/trip/${encodeURIComponent(l.id)}?t=${Math.round(l.dep)}">${badge(r)}<span>към ${esc(D.net.patterns[l.p][1])}</span></a><small class="sub">${n === 1 ? '1 спирка' : n + ' спирки'}, ${dur(l.arr - l.dep)} · ${l.live ? (l.noPlan ? '<span class="on">на живо</span>' : lateTxt(l.delay)) : 'по разписание'}</small></li>`);
       const same = nx && seqOf(nx)[nx.a] === seq[l.b];
       steps.push(`<li class="w"><time>${D.clock(l.arr)}</time><strong>${S(seq[l.b])}</strong><p class="sub">${nx ? (same ? `Смяна тук, чакаш ${dur(nx.dep - l.arr)}` : `Смяна: пеша до ${S(seqOf(nx)[nx.a])}, имаш ${dur(nx.dep - l.arr)}`) : j.walkB > 20 ? `Слез и върви ${dur(j.walkB)}` : 'Слез тук'}</p></li>`);
     });
@@ -401,14 +430,15 @@ async function stopPage(ok, id) {
   const S = D.net.stops[s], lines = D.linesAt(s); let only = null, far = 5400;
   view.innerHTML = `${head(`<h1>${esc(S[2])}</h1>`, `<p class="sub">№ ${esc(S[1])}${D.towards(s) ? ' · към ' + esc(D.towards(s)) : ''}</p>`, `<button class="ib" data-fav="${esc(S[0])}" aria-pressed="${favs().includes(S[0])}" aria-label="Любима спирка">${I.star}</button><button class="ib" data-share="${esc(S[2])}" aria-label="Прати на приятел">${I.share}</button>`)}<div id="al"></div>
   ${lines.length > 1 ? `<div class="chips" role="group" aria-label="Покажи само линия">${lines.map((r) => `<button data-r="${r}" aria-pressed="false">${badge(r)}</button>`).join('')}</div>` : ''}<div id="bd"><p class="empty">Зареждам таблото…</p></div><p><button class="txt" data-to>Маршрут до тук</button></p>`;
-  $('[data-to]').onclick = () => { trip.to = stopPlace(s); trip.from = me; go('#/'); };
+  $('[data-to]').onclick = async () => { trip.to = stopPlace(s); trip.from = await locate(true); trip.mode = 'now'; if (!ok()) return; if (trip.from) startPlan(); else { go('#/'); say('Не виждам къде си. Напиши откъде тръгваш.'); } };
   flyTo(S[3], S[4], Math.max(16, map.getZoom()));
   L.circleMarker([S[3], S[4]], { radius: 12, weight: 5, color: cssVar('--led'), fillColor: '#14171c', fillOpacity: 1 }).addTo(selLayer);
   const [tt] = await Promise.all([D.timetable(), freshTrips(3500)]);
   if (!ok()) return;
   const paint = () => {
     const g = D.board(tt, s, D.nowSec(), far).filter((x) => only == null || x.route === only);
-    $('#bd').innerHTML = g.length ? `<div class="board">${boardRows(g)}</div><p class="key">Светещите минути са на живо от GPS. Бледите са по разписание.</p>` : err(`Няма тръгвания в следващите ${far > 5400 ? '6 часа' : 'час и половина'}.`) + (far > 5400 ? '' : '<button class="txt" id="far">Покажи по-късните</button>');
+    const bd = g.length ? `<div class="board">${boardRows(g)}</div><p class="key">Светещите минути са на живо от GPS, бледите са по разписание. <s>Зачеркнатото</s> е старият час.</p>` : err(`Няма тръгвания в следващите ${far > 5400 ? '6 часа' : 'час и половина'}.`) + (far > 5400 ? '' : '<button class="txt" id="far">Покажи по-късните</button>');
+    put($('#bd'), bd);
     if ($('#far')) $('#far').onclick = () => { far = 21600; paint(); };
     const al = live.alerts.filter((a) => active(a) && (a.stops.includes(id) || (S[1] && new RegExp('(^|\\D)' + S[1] + '(\\D|$)').test(a.text))));
     const h = al.map((a) => warn(a)).join(''); if ($('#al').dataset.n !== String(al.length)) { $('#al').innerHTML = h; $('#al').dataset.n = al.length; }
@@ -451,20 +481,22 @@ async function linePage(ok, id) {
 
 /* ================= един курс на живо ================= */
 async function tripPage(ok, id) {
-  const [tt] = await Promise.all([D.timetable(), freshTrips(3500)]); if (!ok()) return;
-  const f = D.findTrip(tt, id);
+  // ?t= е часът на курса, за да се отварят и курсове от друг ден
+  const t = +new URLSearchParams(location.hash.split('?')[1]).get('t') || undefined;
+  const [tt] = await Promise.all([D.timetable(t), freshTrips(3500)]); if (!ok()) return;
+  const f = D.findTrip(tt, id, t);
   if (!f) { view.innerHTML = head('<h1>Този курс вече го няма</h1>', '<p class="sub">Вероятно е приключил. Отвори спирката отново.</p>'); focus(); return; }
   const p = f[0], r = D.net.patterns[p][0], seq = D.net.patterns[p][2], c = '#' + D.net.routes[r][4];
   view.innerHTML = `${head(`<h1><a href="#/line/${encodeURIComponent(D.net.routes[r][0])}">${badge(r, 'big')}</a></h1>`, `<p class="sub">към ${esc(D.net.patterns[p][1])}</p>`, `<button class="ib" data-share="Линия ${esc(D.net.routes[r][1])}" aria-label="Прати на приятел">${I.share}</button>`)}<p id="inf"></p><button class="txt" id="old" hidden></button><ol class="tl" id="tl"></ol>`;
   focus(r, id);
-  let follow = true, older = false; map.once('dragstart', () => { follow = false; });
+  let follow = true, older = false, zoomed = false; map.once('dragstart', () => { follow = false; });
   const paint = () => {
-    const [, i] = D.findTrip(tt, id) || f, T = D.tripTimes(tt, p, i), v = T.vehicle, now = D.nowSec(), next = T.live ? T.first : T.t.findIndex((t) => t > now);
-    $('#inf').innerHTML = T.cancelled ? '<span class="lt">Този курс е отменен</span>' : v ? [T.noPlan ? '<span class="on">на живо</span>' : lateTxt(T.delay), v.speed != null && `${Math.round(v.speed)} км/ч`, OCC[v.occ]].filter(Boolean).join(' · ') : T.lost ? 'По разписание. Няма GPS сигнал, може и да не дойде.' : 'По разписание, без живо проследяване';
+    const [, i] = D.findTrip(tt, id, t) || f, T = D.tripTimes(tt, p, i), v = T.vehicle, now = D.nowSec(), next = T.live ? T.first : T.t.findIndex((t) => t > now);
+    $('#inf').innerHTML = T.cancelled ? '<span class="lt">Този курс е отменен</span>' : v ? [T.noPlan ? '<span class="on">на живо</span>' : lateTxt(T.delay), v.speed != null && `${Math.round(v.speed)} км/ч`, OCC[v.occ], `GPS отпреди ${Math.max(0, Math.round(now - v.ts))} сек`].filter(Boolean).join(' · ') : T.lost ? 'По разписание. Няма GPS сигнал, може и да не дойде.' : 'По разписание, без живо проследяване';
     const hide = older ? 0 : Math.max(0, next - 1);
     $('#old').hidden = hide < 1; $('#old').textContent = `Покажи минатите спирки (${hide})`;
-    $('#tl').innerHTML = seq.map((s, k) => k < hide ? '' : `<li class="s ${next < 0 || k < next ? 'past' : k === next ? 'me' : ''}" style="--c:${c}"><time>${D.clock(T.t[k])}</time><a href="#/stop/${encodeURIComponent(D.net.stops[s][0])}">${esc(sname(s))}${k === next && T.t[k] - now < 3600 ? ` <small>${mins(T.t[k]) < 1 ? 'пристига' : 'след ' + mins(T.t[k]) + ' мин'}</small>` : ''}</a></li>`).join('');
-    if (v && follow) flyTo(v.lat, v.lon, Math.max(15, map.getZoom()));
+    put($('#tl'), seq.map((s, k) => k < hide ? '' : `<li class="s ${next < 0 || k < next ? 'past' : k === next ? 'me' : ''}" style="--c:${c}"><time>${T.live && !T.noPlan && k >= next ? clk(T.t[k], T.plan[k]) : D.clock(T.t[k])}</time><a href="#/stop/${encodeURIComponent(D.net.stops[s][0])}">${esc(sname(s))}${k === next && T.t[k] - now < 3600 ? ` <small>${T.here ? 'на спирката е' : mins(T.t[k]) < 1 ? 'пристига' : 'след ' + mins(T.t[k]) + ' мин'}</small>` : ''}</a></li>`).join(''));
+    if (v && follow) { flyTo(v.lat, v.lon, zoomed ? map.getZoom() : Math.max(15, map.getZoom())); zoomed = true; }
   };
   $('#old').onclick = () => { older = true; paint(); };
   paint(); refresh = paint;
@@ -495,14 +527,26 @@ async function alertsPage() {
 /* ================= старт ================= */
 loadBg();
 try {
-  await D.loadNet();
+  await Promise.all([D.loadNet(), D.syncClock()]);
   startLive((k) => {
     if (k === 'v') drawBuses();
     if (k === 'a') { const n = live.alerts.filter((a) => active(a)).length; $('#alertN').textContent = n; $('#alertN').hidden = !n; if (tab === 'alerts') alertsPage.paint?.(); }
-    if (k !== 'a') refresh?.();
+    if (k !== 'a' && !down) refresh?.();
     netStatus();
   });
-  setInterval(() => { if (!document.hidden) { refresh?.(); netStatus(); } }, 20000);
+  // Отворен с часове сайт: сменя разписанието за новия ден, а след дълга пауза се презарежда (номерата на курсовете се сменят всяка нощ).
+  const born = Date.now(); let days = D.daysFor().join();
+  const wake = () => {
+    if (document.hidden) return;
+    const typing = document.activeElement?.tagName === 'INPUT';
+    if (Date.now() - born > 6 * 3600e3 && navigator.onLine && !typing) return location.reload();
+    const now = D.daysFor().join(), page = location.hash.split(/[/?]/)[1] || '';
+    if (now !== days && !typing) { days = now; if (['', 'stop', 'line', 'trip'].includes(page)) return render(); }
+    if (!down) refresh?.();
+    netStatus();
+  };
+  setInterval(wake, 20000);
+  document.addEventListener('visibilitychange', wake);
   if (!D.meta.days.includes(D.dayOf(D.nowSec()))) say('Разписанието е остаряло. Обновяването не е минало скоро.', 0);
   drawStops(); await render();
 } catch (e) {

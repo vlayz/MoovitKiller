@@ -9,7 +9,15 @@ export const TYPES = { 1: 'Метро', 0: 'Трамваи', 11: 'Тролеи',
 
 const fmtDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Sofia' });
 const fmtParts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Sofia', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-export const nowSec = () => Date.now() / 1000;
+export const nowSec = () => Date.now() / 1000 + live.skew;
+/** Ако часовникът на телефона е грешен, всички минути биха били грешни. Сверяваме го със сървъра. */
+export async function syncClock() {
+  try {
+    const a = Date.now(), r = await fetch('data/meta.json?t=' + a, { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(4000) }), b = Date.now();
+    const off = (Date.parse(r.headers.get('date')) + 500 - (a + b) / 2) / 1000;
+    live.skew = Math.abs(off) > 5 && b - a < 3000 ? off : 0;
+  } catch { /* остава часовникът на телефона */ }
+}
 export const dayOf = (sec) => fmtDay.format(sec * 1000).replaceAll('-', '');
 export const clock = (sec) => fmtParts.format(sec * 1000);
 export const shiftDay = (d, n) => new Date(Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6) + n)).toISOString().slice(0, 10).replaceAll('-', '');
@@ -65,6 +73,7 @@ const dayCache = new Map();
 function loadDay(d) {
   if (!meta.days.includes(d)) return Promise.resolve(null);
   if (!dayCache.has(d)) dayCache.set(d, json(`day/${d}.json?v=${meta.v}`).then((j) => {
+    if (j.v && j.v !== meta.v) throw new Error('Има ново разписание'); // сайтът се е обновил, докато е бил отворен
     j.cum = j.prof.map((p) => { const a = new Int32Array(p.length + 1); p.forEach((x, i) => { a[i + 1] = a[i] + x * j.unit; }); return a; });
     return j;
   }).catch((e) => { dayCache.delete(d); throw e; }));
@@ -72,13 +81,16 @@ function loadDay(d) {
 }
 
 const ttCache = new Map();
+/** Кои дни трябват за момента t. Сменя се през деня, затова отвореният екран трябва да го следи. */
+export function daysFor(t = nowSec()) {
+  const d = dayOf(t), hour = +clock(t).slice(0, 2), list = [d];
+  if (hour < 6) list.unshift(shiftDay(d, -1));
+  if (hour >= 18) list.push(shiftDay(d, 1));
+  return list;
+}
 /** Разписание около момента t: масив по шаблон {start, prof, id}, подредено по час. */
 export async function timetable(t = nowSec()) {
-  const d = dayOf(t), hour = +clock(t).slice(0, 2);
-  const list = [d];
-  if (hour < 6) list.unshift(shiftDay(d, -1));
-  if (hour >= 20) list.push(shiftDay(d, 1));
-  const key = list.join();
+  const list = daysFor(t), key = list.join();
   if (!ttCache.has(key)) {
     const days = await Promise.all(list.map(loadDay));
     const pats = net.patterns.map(() => ({ start: [], prof: [], id: [] })), trips = new Map();
@@ -97,13 +109,13 @@ export async function timetable(t = nowSec()) {
       for (const c of new Set(P.prof)) for (let i = 0; i < n; i++) { if (c[i] < P.min[i]) P.min[i] = c[i]; if (c[i] > P.max[i]) P.max[i] = c[i]; }
     });
     if (ttCache.size > 3) ttCache.clear();
-    ttCache.set(key, { pats, trips, empty: !trips.size, now: list.includes(dayOf(nowSec())), noPlan: new Set(), seen: 0 });
+    ttCache.set(key, { pats, trips, empty: !trips.size, get now() { return list.includes(dayOf(nowSec())); }, noPlan: new Set(), seen: 0 });
   }
   return ttCache.get(key);
 }
 
 /** Живите данни важат само ако са пресни. Стари прогнози не показваме като „на живо“. */
-export const fresh = () => Date.now() - live.tAt < 120000 && Date.now() - live.vAt < 120000;
+export const fresh = () => Date.now() - live.tAt < 90000 && Date.now() - live.vAt < 60000;
 
 /** Маршрут, който го няма в разписанието (напр. обход): правим го от спирките в живите данни. */
 function newPattern(tt, r, st) {
@@ -173,7 +185,8 @@ export function findTrip(tt, id, near = nowSec()) {
 export function tripTimes(tt, p, i) {
   const P = tt.pats[p], seq = net.patterns[p][2], c = P.prof[i], id = P.id[i];
   const plan = seq.map((_, k) => P.start[i] + c[k]);
-  const ok = fresh(), u = ok ? live.trips.get(id) : null, v = ok ? live.byTrip.get(id) : null;
+  // същият номер се повтаря и в други дни: живите данни са само за днешния курс
+  const ok = fresh() && Math.abs(nowSec() - (plan[0] + plan[plan.length - 1]) / 2) < 6 * 3600, u = ok ? live.trips.get(id) : null, v = ok ? live.byTrip.get(id) : null;
   const res = { plan, t: plan.slice(), live: false, first: 0, delay: 0, cancelled: !!u?.cancelled, vehicle: v || null, noPlan: tt.noPlan.has(id) };
   // трябваше вече да е тръгнал, а градът не го вижда по GPS
   res.lost = ok && !v && net.routes[net.patterns[p][0]][3] !== 1 && nowSec() - P.start[i] > 180 && nowSec() < plan[plan.length - 1];
@@ -189,6 +202,9 @@ export function tripTimes(tt, p, i) {
   for (let q = first + 1; q < seq.length; q++) if (res.t[q] < res.t[q - 1]) res.t[q] = res.t[q - 1];
   if (v) { // превозното средство казва коя е следващата му спирка
     for (let q = first; q < Math.min(first + 4, seq.length); q++) if (net.stops[seq[q]][0] === v.stop) { first = q; break; }
+    // градът минава на следващата спирка още щом автобусът стигне; докато стои, той още е тук
+    const back = first > 0 && net.stops[seq[first - 1]];
+    if (back && v.speed < 4 && dist(v.lat, v.lon, back[3], back[4]) < 45) { first--; res.t[first] = nowSec(); res.here = true; }
     res.t[first] = Math.max(res.t[first], nowSec());
     for (let q = first + 1; q < seq.length; q++) if (res.t[q] < res.t[q - 1]) res.t[q] = res.t[q - 1];
   }
@@ -214,7 +230,7 @@ export function board(tt, s, from = nowSec(), horizon = 5400) {
       if (t < from - 20) continue;
       const key = pat[0] + '|' + pat[1];
       if (!groups.has(key)) groups.set(key, { route: pat[0], head: pat[1], deps: [] });
-      groups.get(key).deps.push({ t, plan, live: T.live, lost: T.lost, noPlan: T.noPlan, id: P.id[i], occ: T.vehicle?.occ, k });
+      groups.get(key).deps.push({ t, plan, live: T.live, lost: T.lost, noPlan: T.noPlan, id: P.id[i], occ: T.vehicle?.occ, here: T.here && k === T.first, k });
     }
   }
   const out = [...groups.values()];

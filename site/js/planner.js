@@ -33,7 +33,8 @@ function liveDelays(tt) {
     const f = findTrip(tt, v.trip);
     if (!f) continue;
     const T = tripTimes(tt, f[0], f[1]);
-    if (T.live && Math.abs(T.delay) < 3600) m.set(f[0] + ':' + f[1], T.delay);
+    // часът за всяка спирка поотделно; минатите спирки вече не стават за качване
+    if (T.live && Math.abs(T.delay) < 3600) m.set(f[0] + ':' + f[1], { delay: T.delay, t: T.t.map((x, k) => (k < T.first ? -1e12 : x)) });
   }
   for (const [id, u] of live.trips) if (u.cancelled) { const f = findTrip(tt, id); if (f) m.set(f[0] + ':' + f[1], NaN); }
   return m;
@@ -45,7 +46,7 @@ function run(tt, delay, from, to, t0) {
   let marked = new Set(), bestEnd = Infinity;
   const egress = new Map(access(to));
   for (const [s, w] of access(from)) { tau[0][s] = best[s] = t0 + w; marked.add(s); }
-  const at = (p, i, k) => P[p].start[i] + P[p].prof[i][k] + (delay.get(p + ':' + i) || 0);
+  const at = (p, i, k) => delay.get(p + ':' + i)?.t?.[k] ?? P[p].start[i] + P[p].prof[i][k];
   const gone = (p, i) => Number.isNaN(delay.get(p + ':' + i));
 
   function earliest(p, k, t) {
@@ -98,7 +99,7 @@ function run(tt, delay, from, to, t0) {
       const L = ride[k].get(s);
       if (!L) return null;
       const [p, i, a, b] = L, seq = net.patterns[p][2];
-      legs.unshift({ p, i, a, b, id: P[p].id[i], dep: at(p, i, a), arr: at(p, i, b), delay: delay.get(p + ':' + i), live: delay.has(p + ':' + i), noPlan: tt.noPlan.has(P[p].id[i]) });
+      legs.unshift({ p, i, a, b, id: P[p].id[i], dep: at(p, i, a), arr: at(p, i, b), plan: P[p].start[i] + P[p].prof[i][a], delay: at(p, i, a) - P[p].start[i] - P[p].prof[i][a], live: delay.has(p + ':' + i), noPlan: tt.noPlan.has(P[p].id[i]) });
       s = seq[a];
       if (k > 1) { // как сме стигнали до тази спирка в предния кръг
         let q = k - 1;

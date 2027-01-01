@@ -39,7 +39,8 @@ export function parseTrips(buf) {
   const out = new Map();
   for (const e of entities(buf)) {
     if (!e[3]) continue;
-    const u = obj(e[3][0]), trip = obj(u[1][0]);
+    const u = obj(e[3][0]); if (!u[1]) continue;
+    const trip = obj(u[1][0]);
     const cancelled = trip[4]?.[0] === 3, st = [];
     for (const s of u[2] || []) {
       const o = obj(s), when = o[3] || o[2], t = when && obj(when[0])[2]?.[0];
@@ -84,20 +85,21 @@ async function get(name) {
 }
 
 /** Състояние на живите данни. Колите се теглят често, прогнозите само когато някой екран ги ползва. */
-export const live = { vehicles: [], byTrip: new Map(), trips: new Map(), alerts: [], vAt: 0, tAt: 0, aAt: 0, failed: false };
+export const live = { vehicles: [], byTrip: new Map(), trips: new Map(), alerts: [], vAt: 0, tAt: 0, aAt: 0, failed: false, tFailed: false, skew: 0 };
 let needTrips = false, onChange = () => {}, busyV = false, busyT = false;
 
 async function pullVehicles() {
   if (busyV) return; busyV = true;
   try {
     live.vehicles = parseVehicles(await get('vehicle-positions'));
-    live.byTrip = new Map(live.vehicles.map((v) => [v.trip, v]));
+    const now = Date.now() / 1000 + live.skew;
+    live.byTrip = new Map(live.vehicles.filter((v) => v.trip && now - v.ts < 120).map((v) => [v.trip, v])); // спрял GPS не е „на живо“
     live.vAt = Date.now(); live.failed = false; onChange('v');
   } catch { live.failed = true; onChange('err'); } finally { busyV = false; }
 }
 async function pullTrips() {
   if (busyT) return; busyT = true;
-  try { live.trips = parseTrips(await get('trip-updates')); live.tAt = Date.now(); onChange('t'); } catch { /* пробваме пак след малко */ } finally { busyT = false; }
+  try { live.trips = parseTrips(await get('trip-updates')); live.tAt = Date.now(); live.tFailed = false; onChange('t'); } catch { live.tFailed = true; /* пробваме пак след малко */ } finally { busyT = false; }
 }
 async function pullAlerts() {
   try { live.alerts = parseAlerts(await get('alerts')); live.aAt = Date.now(); onChange('a'); } catch { /* пробваме пак */ }
@@ -106,18 +108,19 @@ async function pullAlerts() {
 function tick() {
   if (document.hidden) return;
   const now = Date.now();
-  if (now - live.vAt > 14000) pullVehicles();
-  if (needTrips && now - live.tAt > 29000) pullTrips();
+  // градът обновява GPS-а на ~4 сек; прогнозите са голям файл, затова са по-рядко
+  if (now - live.vAt > 4500) pullVehicles();
+  if (needTrips && now - live.tAt > 14500) pullTrips();
   if (now - live.aAt > 600000) pullAlerts();
 }
 export function startLive(cb) {
-  onChange = cb; tick(); setInterval(tick, 5000);
+  onChange = cb; tick(); setInterval(tick, 2500);
   document.addEventListener('visibilitychange', tick);
 }
 export const wanted = () => needTrips;
 export function wantTrips(on) { needTrips = on; if (on) tick(); }
 /** Изчаква прогнозите, но не повече от ms. */
 export async function freshTrips(ms = 4000) {
-  if (Date.now() - live.tAt < 45000) return;
+  if (Date.now() - live.tAt < 15000) return;
   await Promise.race([pullTrips(), new Promise((r) => setTimeout(r, ms))]);
 }
