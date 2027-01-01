@@ -184,8 +184,9 @@ const favs = () => store.get('favs', []);
 const stopItem = (s, right = '') => `<li><a class="it" href="#/stop/${encodeURIComponent(D.net.stops[s][0])}"><div><strong>${esc(sname(s))}</strong><small>${D.net.stops[s][1] ? '№ ' + esc(D.net.stops[s][1]) : ''}${D.towards(s) ? ' · към ' + esc(D.towards(s)) : ''}</small><span class="lns">${D.linesAt(s).slice(0, 12).map((r) => badge(r, 'sm')).join('')}</span></div>${right}</a></li>`;
 const foot = () => `<p class="foot">made by vlayyyyyyz</p>`;
 /** Часът; ако има разлика, старият е зачеркнат в червено до новия. */
-const moved = (t, plan) => Math.abs(t - plan) >= 60 && D.clock(t) !== D.clock(plan);
-const clk = (t, plan) => `${moved(t, plan) ? `<s aria-label="по разписание ${D.clock(plan)}">${D.clock(plan)}</s> ` : ''}${D.clock(t)}`;
+const hm = (t) => D.clock(Math.round(t / 60) * 60); // до най-близката минута, за да съвпада с минутите
+const moved = (t, plan) => Math.abs(t - plan) >= 60 && hm(t) !== hm(plan);
+const clk = (t, plan) => `${moved(t, plan) ? `<s aria-label="по разписание ${hm(plan)}">${hm(plan)}</s> ` : ''}${hm(t)}`;
 function boardRows(groups, max = 99) {
   return groups.slice(0, max).map((g) => {
     const f = g.deps[0], more = g.deps.slice(1, 3).map((d) => { const m = mins(d.t); return m < 60 ? m : D.clock(d.t); });
@@ -496,7 +497,7 @@ async function tripPage(ok, id) {
     $('#inf').innerHTML = T.cancelled ? '<span class="lt">Този курс е отменен</span>' : v ? [T.noPlan ? '<span class="on">на живо</span>' : lateTxt(T.delay), v.speed != null && `${Math.round(v.speed)} км/ч`, OCC[v.occ], `GPS отпреди ${Math.max(0, Math.round(now - v.ts))} сек`].filter(Boolean).join(' · ') : T.lost ? 'По разписание. Няма GPS сигнал, може и да не дойде.' : 'По разписание, без живо проследяване';
     const hide = older ? 0 : Math.max(0, next - 1);
     $('#old').hidden = hide < 1; $('#old').textContent = `Покажи минатите спирки (${hide})`;
-    put($('#tl'), seq.map((s, k) => k < hide ? '' : `<li class="s ${next < 0 || k < next ? 'past' : k === next ? 'me' : ''}" style="--c:${c}"><time>${T.live && !T.noPlan && k >= next ? clk(T.t[k], T.plan[k]) : D.clock(T.t[k])}</time><a href="#/stop/${encodeURIComponent(D.net.stops[s][0])}">${esc(sname(s))}${k === next && T.t[k] - now < 3600 ? ` <small>${T.here ? 'на спирката е' : mins(T.t[k]) < 1 ? 'пристига' : 'след ' + mins(T.t[k]) + ' мин'}</small>` : ''}</a></li>`).join(''));
+    put($('#tl'), seq.map((s, k) => k < hide ? '' : `<li class="s ${next < 0 || k < next ? 'past' : k === next ? 'me' : ''}" style="--c:${c}"><time>${T.live && !T.noPlan && k >= next ? clk(T.t[k], T.plan[k]) : hm(T.t[k])}</time><a href="#/stop/${encodeURIComponent(D.net.stops[s][0])}">${esc(sname(s))}${k === next && T.t[k] - now < 3600 ? ` <small>${T.here ? 'на спирката е' : mins(T.t[k]) < 1 ? 'пристига' : 'след ' + mins(T.t[k]) + ' мин'}</small>` : ''}</a></li>`).join(''));
     if (v && follow) { flyTo(v.lat, v.lon, zoomed ? map.getZoom() : Math.max(15, map.getZoom())); zoomed = true; }
   };
   $('#old').onclick = () => { older = true; paint(); };
