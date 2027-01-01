@@ -1,4 +1,6 @@
-// Собствен фон: снимка или видео от устройството. Пази се само в този браузър (IndexedDB) и не се качва никъде.
+// Фон: общо видео за всички (site/bg.mp4) или собствена снимка/видео от устройството.
+// Собственият фон се пази само в този браузър (IndexedDB) и не се качва никъде.
+const DEFAULT_BG = 'bg.mp4'; // името на клипа в папка site/
 const MAX = 60e6;
 let el = null, url = null;
 export const hasBg = () => !!el;
@@ -37,7 +39,16 @@ function play() {
 document.addEventListener('visibilitychange', play);
 document.addEventListener('pointerdown', () => { if (el?.paused) play(); });
 
-export async function loadBg() { try { const b = await tx('readonly', (s) => s.get('bg')); if (b) await show(b); } catch { /* без фон */ } }
+export async function loadBg() {
+  try {
+    let b = await tx('readonly', (s) => s.get('bg')).catch(() => null); // първо собственият фон
+    if (!b) { // няма собствен: общото видео
+      const r = await fetch(DEFAULT_BG);
+      if (r.ok) b = await r.blob();
+    }
+    if (b && !el) await show(b);
+  } catch { /* без фон */ }
+}
 /** Връща текст на грешка или null. */
 export async function setBg(file) {
   if (!/^(image|video)\//.test(file.type)) return 'Избери снимка или видео.';
