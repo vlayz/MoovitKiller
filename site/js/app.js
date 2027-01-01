@@ -23,7 +23,8 @@ const I = {
 const css = (r) => { const x = D.net.routes[r]; return `--c:#${x[4]};--t:#${x[5]}`; };
 const badge = (r, cls = '') => `<span class="ln ${cls}${D.net.routes[r][3] === 1 ? ' m' : ''}" style="${css(r)}">${esc(D.net.routes[r][1])}</span>`;
 const sname = (s) => D.net.stops[s][2];
-const mins = (t) => Math.floor((t - D.nowSec()) / 60);
+// закръгляме като градските табла: 7 мин и 50 сек е „8“, а не „7“
+const mins = (t) => Math.round((t - D.nowSec()) / 60);
 const when = (t) => { const m = mins(t); return m < 1 ? '<b>сега</b>' : m < 60 ? `<b>${m}</b><i>мин</i>` : `<b>${D.clock(t)}</b>`; };
 const dur = (s) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? m + ' мин' : `${Math.floor(m / 60)} ч ${m % 60} мин`; };
 const meters = (m) => (m < 950 ? Math.round(m / 10) * 10 + ' м' : (m / 1000).toFixed(1).replace('.', ',') + ' км');
