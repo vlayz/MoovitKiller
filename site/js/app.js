@@ -30,8 +30,20 @@ const lateTxt = (d) => (d >= 90 ? `<span class="lt">закъснява ${Math.ro
 const OCC = { 0: 'празен', 1: 'много места', 2: 'малко места', 3: 'само правостоящи', 4: 'претъпкан', 5: 'пълен', 6: 'не качва' };
 
 /* ================= карта ================= */
-const map = L.map('map', { zoomControl: false, preferCanvas: true, minZoom: 10 }).setView(store.get('pos', [42.6977, 23.3219]), store.get('zoom', 14));
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> | <a href="https://photon.komoot.io/">Photon</a> | <a href="https://www.sofiatraffic.bg/">ЦГМ София</a> <a href="https://creativecommons.org/licenses/by/4.0/deed.bg">CC BY</a>' }).addTo(map);
+const map = L.map('map', { zoomControl: false, attributionControl: false, preferCanvas: true, minZoom: 10 }).setView(store.get('pos', [42.6977, 23.3219]), store.get('zoom', 14));
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+// Източниците се виждат 5 секунди, после се свиват до ⓘ. Условията на картата и данните искат да са достъпни.
+const credits = L.control({ position: 'bottomright' });
+credits.onAdd = () => {
+  const el = L.DomUtil.create('div', 'cred open');
+  el.innerHTML = `<span>© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> | <a href="https://photon.komoot.io/">Photon</a> | <a href="https://www.sofiatraffic.bg/">ЦГМ София</a> <a href="https://creativecommons.org/licenses/by/4.0/deed.bg">CC BY</a></span><button aria-label="Източници на картата и данните" aria-expanded="true">${icon('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.500v.1"/>')}</button>`;
+  const set = (on) => { el.classList.toggle('open', on); $('button', el).setAttribute('aria-expanded', on); };
+  L.DomEvent.disableClickPropagation(el);
+  $('button', el).onclick = () => set(!el.classList.contains('open'));
+  setTimeout(() => set(false), 5000); map.on('dragstart click', () => set(false));
+  return el;
+};
+credits.addTo(map);
 if (!mobile()) L.control.zoom({ position: 'topright' }).addTo(map);
 map.on('moveend', () => { const c = map.getCenter(); store.set('pos', [c.lat, c.lng]); store.set('zoom', map.getZoom()); drawStops(); drawBuses(); });
 const stopLayer = L.layerGroup().addTo(map), selLayer = L.layerGroup().addTo(map), busLayer = L.layerGroup().addTo(map), pinLayer = L.layerGroup().addTo(map);
