@@ -76,7 +76,7 @@ const ttCache = new Map();
 export async function timetable(t = nowSec()) {
   const d = dayOf(t), hour = +clock(t).slice(0, 2);
   const list = [d];
-  if (hour < 5) list.unshift(shiftDay(d, -1));
+  if (hour < 6) list.unshift(shiftDay(d, -1));
   if (hour >= 20) list.push(shiftDay(d, 1));
   const key = list.join();
   if (!ttCache.has(key)) {
@@ -97,13 +97,51 @@ export async function timetable(t = nowSec()) {
       for (const c of new Set(P.prof)) for (let i = 0; i < n; i++) { if (c[i] < P.min[i]) P.min[i] = c[i]; if (c[i] > P.max[i]) P.max[i] = c[i]; }
     });
     if (ttCache.size > 3) ttCache.clear();
-    ttCache.set(key, { pats, trips, empty: !trips.size });
+    ttCache.set(key, { pats, trips, empty: !trips.size, now: list.includes(dayOf(nowSec())), noPlan: new Set(), seen: 0 });
   }
   return ttCache.get(key);
 }
 
+/** Живите данни важат само ако са пресни. Стари прогнози не показваме като „на живо“. */
+export const fresh = () => Date.now() - live.tAt < 120000 && Date.now() - live.vAt < 120000;
+
+/**
+ * Понякога по улиците има курсове, които ги няма в разписанието: след полунощ градът маха
+ * вчерашния ден, а нощните автобуси се водят към него. Добавяме ги от живите данни.
+ */
+export function adopt(tt) {
+  if (!tt.now || tt.seen === live.tAt || !fresh()) return;
+  tt.seen = live.tAt;
+  for (const [id, u] of live.trips) {
+    if (tt.trips.has(id) || !u.st.length || u.cancelled) continue;
+    const r = routeById.get(u.route); if (r == null) continue;
+    const ends = routePats[r].filter((p) => { const q = net.patterns[p][2], o = q.length - u.st.length; return o >= 0 && u.st.every(([s], j) => net.stops[q[o + j]][0] === s); });
+    if (!ends.length) continue;
+    const p = ends.reduce((a, b) => (tt.pats[b].start.length > tt.pats[a].start.length ? b : a));
+    const P = tt.pats[p], n = net.patterns[p][2].length, k = n - u.st.length, t = u.st[0][1];
+    // същият курс с нов номер?
+    let best = -1, bd = 301;
+    P.start.forEach((s, i) => { const d = Math.abs(s + P.prof[i][k] - t); if (d < bd && !live.trips.has(P.id[i]) && !live.byTrip.has(P.id[i])) { bd = d; best = i; } });
+    if (best >= 0) {
+      const old = P.id[best], rest = tt.trips.get(old).filter(([a, b]) => a !== p || b !== best);
+      if (rest.length) tt.trips.set(old, rest); else tt.trips.delete(old);
+      P.id[best] = id; tt.trips.set(id, [[p, best]]);
+      if (bd > 30) tt.noPlan.add(id);
+      continue;
+    }
+    const base = P.prof[0], c = new Int32Array(n);
+    for (let i = 0; i < n; i++) c[i] = i <= k ? (base ? base[i] : i * 90) : Math.max(c[i - 1], c[k] + Math.round(u.st[i - k][1] - t));
+    const start = t - c[k]; let at = P.start.findIndex((s) => s > start); if (at < 0) at = P.start.length;
+    P.start.splice(at, 0, start); P.prof.splice(at, 0, c); P.id.splice(at, 0, id);
+    for (let i = 0; i < n; i++) { if (c[i] < P.min[i]) P.min[i] = c[i]; if (c[i] > P.max[i]) P.max[i] = c[i]; }
+    for (const l of tt.trips.values()) for (const e of l) if (e[0] === p && e[1] >= at) e[1]++;
+    tt.trips.set(id, [[p, at]]); tt.noPlan.add(id);
+  }
+}
+
 /** Кой запис от разписанието е този курс (един и същ номер може да се повтаря в различни дни). */
 export function findTrip(tt, id, near = nowSec()) {
+  adopt(tt);
   const l = tt.trips.get(id);
   if (!l) return null;
   const mid = ([p, i]) => { const P = tt.pats[p], c = P.prof[i]; return Math.abs(P.start[i] + c[c.length - 1] / 2 - near); };
@@ -114,8 +152,10 @@ export function findTrip(tt, id, near = nowSec()) {
 export function tripTimes(tt, p, i) {
   const P = tt.pats[p], seq = net.patterns[p][2], c = P.prof[i], id = P.id[i];
   const plan = seq.map((_, k) => P.start[i] + c[k]);
-  const u = live.trips.get(id), v = live.byTrip.get(id);
-  const res = { plan, t: plan.slice(), live: false, first: 0, delay: 0, cancelled: !!u?.cancelled, vehicle: v || null };
+  const ok = fresh(), u = ok ? live.trips.get(id) : null, v = ok ? live.byTrip.get(id) : null;
+  const res = { plan, t: plan.slice(), live: false, first: 0, delay: 0, cancelled: !!u?.cancelled, vehicle: v || null, noPlan: tt.noPlan.has(id) };
+  // трябваше вече да е тръгнал, а градът не го вижда по GPS
+  res.lost = ok && !v && net.routes[net.patterns[p][0]][3] !== 1 && nowSec() - P.start[i] > 180 && nowSec() < plan[plan.length - 1];
   if (!u?.st.length || Math.abs(u.st[0][1] - plan[plan.length - 1]) > 4 * 3600) return res;
   // Прогнозите са за последните u.st.length спирки; напасваме отзад напред.
   let k = seq.length - 1, first = -1;
@@ -138,13 +178,14 @@ export function tripTimes(tt, p, i) {
 
 /** Следващи тръгвания от спирка, групирани по линия и посока. */
 export function board(tt, s, from = nowSec(), horizon = 5400) {
+  adopt(tt);
   const groups = new Map();
   for (const [p, k] of atStop[s]) {
     const pat = net.patterns[p], P = tt.pats[p];
     if (k === pat[2].length - 1) continue;
     for (let i = 0; i < P.start.length; i++) {
       const plan = P.start[i] + P.prof[i][k];
-      if (plan < from - 2400) continue;
+      if (plan < from - 3600) continue;
       if (plan > from + horizon) { if (P.start[i] + P.min[k] > from + horizon) break; continue; }
       const T = tripTimes(tt, p, i);
       if (T.cancelled || (T.live && k < T.first)) continue;
@@ -152,7 +193,7 @@ export function board(tt, s, from = nowSec(), horizon = 5400) {
       if (t < from - 20) continue;
       const key = pat[0] + '|' + pat[1];
       if (!groups.has(key)) groups.set(key, { route: pat[0], head: pat[1], deps: [] });
-      groups.get(key).deps.push({ t, plan, live: T.live, id: P.id[i], occ: T.vehicle?.occ, k });
+      groups.get(key).deps.push({ t, plan, live: T.live, lost: T.lost, noPlan: T.noPlan, id: P.id[i], occ: T.vehicle?.occ, k });
     }
   }
   const out = [...groups.values()];

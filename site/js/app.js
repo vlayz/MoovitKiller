@@ -1,5 +1,5 @@
 import * as D from './data.js';
-import { live, startLive, wantTrips, freshTrips } from './rt.js';
+import { live, startLive, wantTrips, wanted, freshTrips } from './rt.js';
 import { plan } from './planner.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -131,7 +131,7 @@ $('#locate').onclick = async () => { const p = await locate(); if (p) { flyTo(p.
 let sayT;
 function say(t, ms = 5000) { const s = $('#status'); clearTimeout(sayT); s.textContent = t; s.hidden = !t; if (ms) sayT = setTimeout(() => { s.hidden = true; netStatus(); }, ms); }
 function netStatus() {
-  if (live.failed && Date.now() - live.vAt > 60000) say('Няма връзка с живите данни. Часовете са по разписание.', 0);
+  if ((live.failed && Date.now() - live.vAt > 60000) || (live.tAt && !document.hidden && wanted() && Date.now() - live.tAt > 120000)) say('Няма връзка с живите данни. Часовете са по разписание.', 0);
   else if (!$('#status').hidden && $('#status').textContent.startsWith('Няма връзка')) $('#status').hidden = true;
 }
 
@@ -180,7 +180,7 @@ function boardRows(groups, max = 99) {
   return groups.slice(0, max).map((g) => {
     const f = g.deps[0], more = g.deps.slice(1, 3).map((d) => { const m = mins(d.t); return m < 60 ? m : D.clock(d.t); });
     const late = f.live ? f.t - f.plan : 0;
-    const info = [f.live ? (Math.abs(late) >= 90 ? (late > 0 ? `закъснява ${Math.round(late / 60)} мин` : `подранява ${Math.round(-late / 60)} мин`) : 'навреме') : `по разписание, ${D.clock(f.t)}`, f.live && OCC[f.occ]].filter(Boolean).join(' · ');
+    const info = [f.live ? f.noPlan ? 'на живо' : (Math.abs(late) >= 90 ? (late > 0 ? `закъснява ${Math.round(late / 60)} мин` : `подранява ${Math.round(-late / 60)} мин`) : 'навреме') : `по разписание, ${D.clock(f.t)}${f.lost ? ' · няма GPS, може да не дойде' : ''}`, f.live && OCC[f.occ]].filter(Boolean).join(' · ');
     return `<a class="r" href="#/trip/${encodeURIComponent(f.id)}">${badge(g.route)}<div class="to"><span>${esc(g.head)}</span><small>${info}</small></div><div class="tm ${f.live ? 'live' : ''}">${when(f.t)}${more.length ? `<small>после ${more.join(', ')}</small>` : ''}</div></a>`;
   }).join('');
 }
@@ -361,7 +361,7 @@ async function resultsPage(ok) {
     steps.push(`<li class="w"><time>${D.clock(j.leave)}</time><strong>${esc(trip.from.name)}</strong><p class="sub">${j.walkA > 20 ? `Пеша ${dur(j.walkA)} до спирка ${S(seqOf(j.legs[0])[j.legs[0].a])}` : 'Ти си на спирката'}</p></li>`);
     j.legs.forEach((l, i) => {
       const r = D.net.patterns[l.p][0], n = l.b - l.a, seq = seqOf(l), nx = j.legs[i + 1];
-      steps.push(`<li class="leg" style="--c:#${D.net.routes[r][4]}"><time>${D.clock(l.dep)}</time><strong>${S(seq[l.a])}</strong><a class="ro" href="#/trip/${encodeURIComponent(l.id)}">${badge(r)}<span>към ${esc(D.net.patterns[l.p][1])}</span></a><small class="sub">${n === 1 ? '1 спирка' : n + ' спирки'}, ${dur(l.arr - l.dep)} · ${l.live ? lateTxt(l.delay) : 'по разписание'}</small></li>`);
+      steps.push(`<li class="leg" style="--c:#${D.net.routes[r][4]}"><time>${D.clock(l.dep)}</time><strong>${S(seq[l.a])}</strong><a class="ro" href="#/trip/${encodeURIComponent(l.id)}">${badge(r)}<span>към ${esc(D.net.patterns[l.p][1])}</span></a><small class="sub">${n === 1 ? '1 спирка' : n + ' спирки'}, ${dur(l.arr - l.dep)} · ${l.live ? (l.noPlan ? '<span class="on">на живо</span>' : lateTxt(l.delay)) : 'по разписание'}</small></li>`);
       const same = nx && seqOf(nx)[nx.a] === seq[l.b];
       steps.push(`<li class="w"><time>${D.clock(l.arr)}</time><strong>${S(seq[l.b])}</strong><p class="sub">${nx ? (same ? `Смяна тук, чакаш ${dur(nx.dep - l.arr)}` : `Смяна: пеша до ${S(seqOf(nx)[nx.a])}, имаш ${dur(nx.dep - l.arr)}`) : j.walkB > 20 ? `Слез и върви ${dur(j.walkB)}` : 'Слез тук'}</p></li>`);
     });
@@ -453,13 +453,13 @@ async function tripPage(ok, id) {
   const [tt] = await Promise.all([D.timetable(), freshTrips(3500)]); if (!ok()) return;
   const f = D.findTrip(tt, id);
   if (!f) { view.innerHTML = head('<h1>Този курс вече го няма</h1>', '<p class="sub">Вероятно е приключил. Отвори спирката отново.</p>'); focus(); return; }
-  const [p, i] = f, r = D.net.patterns[p][0], seq = D.net.patterns[p][2], c = '#' + D.net.routes[r][4];
+  const p = f[0], r = D.net.patterns[p][0], seq = D.net.patterns[p][2], c = '#' + D.net.routes[r][4];
   view.innerHTML = `${head(`<h1><a href="#/line/${encodeURIComponent(D.net.routes[r][0])}">${badge(r, 'big')}</a></h1>`, `<p class="sub">към ${esc(D.net.patterns[p][1])}</p>`, `<button class="ib" data-share="Линия ${esc(D.net.routes[r][1])}" aria-label="Прати на приятел">${I.share}</button>`)}<p id="inf"></p><button class="txt" id="old" hidden></button><ol class="tl" id="tl"></ol>`;
   focus(r, id);
   let follow = true, older = false; map.once('dragstart', () => { follow = false; });
   const paint = () => {
-    const T = D.tripTimes(tt, p, i), v = T.vehicle, now = D.nowSec(), next = T.live ? T.first : T.t.findIndex((t) => t > now);
-    $('#inf').innerHTML = T.cancelled ? '<span class="lt">Този курс е отменен</span>' : v ? [lateTxt(T.delay), v.speed != null && `${Math.round(v.speed)} км/ч`, OCC[v.occ]].filter(Boolean).join(' · ') : 'По разписание, без живо проследяване';
+    const [, i] = D.findTrip(tt, id) || f, T = D.tripTimes(tt, p, i), v = T.vehicle, now = D.nowSec(), next = T.live ? T.first : T.t.findIndex((t) => t > now);
+    $('#inf').innerHTML = T.cancelled ? '<span class="lt">Този курс е отменен</span>' : v ? [T.noPlan ? '<span class="on">на живо</span>' : lateTxt(T.delay), v.speed != null && `${Math.round(v.speed)} км/ч`, OCC[v.occ]].filter(Boolean).join(' · ') : T.lost ? 'По разписание. Няма GPS сигнал, може и да не дойде.' : 'По разписание, без живо проследяване';
     const hide = older ? 0 : Math.max(0, next - 1);
     $('#old').hidden = hide < 1; $('#old').textContent = `Покажи минатите спирки (${hide})`;
     $('#tl').innerHTML = seq.map((s, k) => k < hide ? '' : `<li class="s ${next < 0 || k < next ? 'past' : k === next ? 'me' : ''}" style="--c:${c}"><time>${D.clock(T.t[k])}</time><a href="#/stop/${encodeURIComponent(D.net.stops[s][0])}">${esc(sname(s))}${k === next && T.t[k] - now < 3600 ? ` <small>${mins(T.t[k]) < 1 ? 'пристига' : 'след ' + mins(T.t[k]) + ' мин'}</small>` : ''}</a></li>`).join('');
@@ -500,7 +500,7 @@ try {
     if (k !== 'a') refresh?.();
     netStatus();
   });
-  setInterval(() => { if (!document.hidden) refresh?.(); }, 20000);
+  setInterval(() => { if (!document.hidden) { refresh?.(); netStatus(); } }, 20000);
   if (!D.meta.days.includes(D.dayOf(D.nowSec()))) say('Разписанието е остаряло. Обновяването не е минало скоро.', 0);
   drawStops(); await render();
 } catch (e) {

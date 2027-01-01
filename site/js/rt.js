@@ -114,6 +114,7 @@ export function startLive(cb) {
   onChange = cb; tick(); setInterval(tick, 5000);
   document.addEventListener('visibilitychange', tick);
 }
+export const wanted = () => needTrips;
 export function wantTrips(on) { needTrips = on; if (on) tick(); }
 /** Изчаква прогнозите, но не повече от ms. */
 export async function freshTrips(ms = 4000) {

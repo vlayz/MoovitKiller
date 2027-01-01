@@ -1,5 +1,5 @@
 // Търсене на маршрут от А до Б (алгоритъм RAPTOR), с живите закъснения.
-import { net, atStop, dist, near, tripTimes, findTrip } from './data.js';
+import { net, atStop, dist, near, tripTimes, findTrip, adopt } from './data.js';
 import { live } from './rt.js';
 
 const WALK = 1.2, DETOUR = 1.3;          // м/с и колко по-дълъг е пътят от правата линия
@@ -98,7 +98,7 @@ function run(tt, delay, from, to, t0) {
       const L = ride[k].get(s);
       if (!L) return null;
       const [p, i, a, b] = L, seq = net.patterns[p][2];
-      legs.unshift({ p, i, a, b, id: P[p].id[i], dep: at(p, i, a), arr: at(p, i, b), delay: delay.get(p + ':' + i), live: delay.has(p + ':' + i) });
+      legs.unshift({ p, i, a, b, id: P[p].id[i], dep: at(p, i, a), arr: at(p, i, b), delay: delay.get(p + ':' + i), live: delay.has(p + ':' + i), noPlan: tt.noPlan.has(P[p].id[i]) });
       s = seq[a];
       if (k > 1) { // как сме стигнали до тази спирка в предния кръг
         let q = k - 1;
@@ -115,6 +115,7 @@ function run(tt, delay, from, to, t0) {
 /** Връща до 6 варианта, най-ранно пристигане първо. from/to: {lat, lon, name, stop?} */
 export function plan(tt, from, to, t0, useLive) {
   if (!hops) buildHops();
+  if (useLive) adopt(tt);
   const delay = useLive ? liveDelays(tt) : new Map();
   const wA = new Map(access(from)), wB = new Map(access(to)), found = new Map();
   let t = t0;
