@@ -105,6 +105,25 @@ export async function timetable(t = nowSec()) {
 /** Живите данни важат само ако са пресни. Стари прогнози не показваме като „на живо“. */
 export const fresh = () => Date.now() - live.tAt < 120000 && Date.now() - live.vAt < 120000;
 
+/** Маршрут, който го няма в разписанието (напр. обход): правим го от спирките в живите данни. */
+function newPattern(tt, r, st) {
+  const seq = st.map(([s]) => stopById.get(s));
+  if (seq.length < 2 || seq.some((s) => s == null)) return -1;
+  const last = seq[seq.length - 1], same = routePats[r].find((p) => net.patterns[p][2].at(-1) === last), p = net.patterns.length;
+  net.patterns.push([r, same == null ? net.stops[last][2] : net.patterns[same][1], seq]);
+  routePats[r].push(p); seq.forEach((s, k) => atStop[s].push([p, k]));
+  for (const t of new Set([tt, ...ttCache.values()])) while (t.pats.length < net.patterns.length) {
+    const n = net.patterns[t.pats.length][2].length;
+    t.pats.push({ start: [], prof: [], id: [], min: new Int32Array(n).fill(1e9), max: new Int32Array(n) });
+  }
+  return p;
+}
+/** Линията на картата за шаблон; ако няма записана, минава през спирките. */
+export async function pathOf(p) {
+  const sh = await shapesOf(net.patterns[p][0]);
+  return sh[p] ? decodeLine(sh[p]) : net.patterns[p][2].map((s) => [net.stops[s][3], net.stops[s][4]]);
+}
+
 /**
  * Понякога по улиците има курсове, които ги няма в разписанието: след полунощ градът маха
  * вчерашния ден, а нощните автобуси се водят към него. Добавяме ги от живите данни.
@@ -116,7 +135,7 @@ export function adopt(tt) {
     if (tt.trips.has(id) || !u.st.length || u.cancelled) continue;
     const r = routeById.get(u.route); if (r == null) continue;
     const ends = routePats[r].filter((p) => { const q = net.patterns[p][2], o = q.length - u.st.length; return o >= 0 && u.st.every(([s], j) => net.stops[q[o + j]][0] === s); });
-    if (!ends.length) continue;
+    if (!ends.length) { const np = newPattern(tt, r, u.st); if (np < 0) continue; ends.push(np); }
     const p = ends.reduce((a, b) => (tt.pats[b].start.length > tt.pats[a].start.length ? b : a));
     const P = tt.pats[p], n = net.patterns[p][2].length, k = n - u.st.length, t = u.st[0][1];
     // същият курс с нов номер?
@@ -182,7 +201,7 @@ export function board(tt, s, from = nowSec(), horizon = 5400) {
   const groups = new Map();
   for (const [p, k] of atStop[s]) {
     const pat = net.patterns[p], P = tt.pats[p];
-    if (k === pat[2].length - 1) continue;
+    if (!P || k === pat[2].length - 1) continue;
     for (let i = 0; i < P.start.length; i++) {
       const plan = P.start[i] + P.prof[i][k];
       if (plan < from - 3600) continue;

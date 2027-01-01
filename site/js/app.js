@@ -107,7 +107,7 @@ function stopDots(p, a, b, color) {
 }
 /** Частта от линията между две спирки. */
 async function legLine(p, a, b) {
-  const seq = D.net.patterns[p][2], sh = await D.shapesOf(D.net.patterns[p][0]), pts = D.decodeLine(sh[p]);
+  const seq = D.net.patterns[p][2], pts = await D.pathOf(p);
   if (a === 0 && b === seq.length - 1) return pts;
   const near = (s, from) => { const S = D.net.stops[s]; let bi = from, bd = 1e9; for (let i = from; i < pts.length; i++) { const d = D.dist(S[3], S[4], pts[i][0], pts[i][1]); if (d < bd) { bd = d; bi = i; } } return bi; };
   const A = D.net.stops[seq[a]], B = D.net.stops[seq[b]], i = near(seq[a], 0), j = near(seq[b], i);
@@ -441,7 +441,7 @@ async function linePage(ok, id) {
   const show = async () => {
     const p = dirs[cur].p, seq = D.net.patterns[p][2], c = '#' + R[4];
     $('#tl').innerHTML = seq.map((s) => `<li class="s" style="--c:${c}"><a href="#/stop/${encodeURIComponent(D.net.stops[s][0])}"><strong>${esc(sname(s))}</strong> <small>${esc(D.net.stops[s][1])}</small></a></li>`).join('');
-    const my = cur, pts = D.decodeLine((await D.shapesOf(r))[p]); if (!ok() || my !== cur) return;
+    const my = cur, pts = await D.pathOf(p); if (!ok() || my !== cur) return;
     selLayer.clearLayers(); const l = drawLine(pts, c); stopDots(p, 0, seq.length - 1, c); map.fitBounds(l.getBounds(), pad());
   };
   $$('.seg button').forEach((b) => { b.onclick = () => { cur = +b.dataset.d; $$('.seg button').forEach((x) => x.setAttribute('aria-pressed', x === b)); show(); }; });
@@ -467,7 +467,7 @@ async function tripPage(ok, id) {
   };
   $('#old').onclick = () => { older = true; paint(); };
   paint(); refresh = paint;
-  const pts = D.decodeLine((await D.shapesOf(r))[p]); if (!ok()) return;
+  const pts = await D.pathOf(p); if (!ok()) return;
   const l = drawLine(pts, c); stopDots(p, 0, seq.length - 1, c); if (!live.byTrip.has(id)) map.fitBounds(l.getBounds(), pad());
 }
 

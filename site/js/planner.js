@@ -64,7 +64,7 @@ function run(tt, delay, from, to, t0) {
   for (let r = 1; r <= ROUNDS; r++) {
     tau[r] = tau[r - 1].slice(); ride[r] = new Map(); foot[r] = new Map();
     const queue = new Map();
-    for (const s of marked) for (const [p, k] of atStop[s]) if (P[p].start.length && k < (queue.get(p) ?? 1e9)) queue.set(p, k);
+    for (const s of marked) for (const [p, k] of atStop[s]) if (P[p]?.start.length && k < (queue.get(p) ?? 1e9)) queue.set(p, k);
     const next = new Set(), arr = new Map();
     for (const [p, k0] of queue) {
       const seq = net.patterns[p][2]; let i = -1, bk = 0;
