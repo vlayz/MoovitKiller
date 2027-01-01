@@ -40,10 +40,11 @@ h2{font-size:17px;font-weight:700;margin:26px 0 6px}
 .lns{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
 /* собствен фон */
 #bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;filter:brightness(.5);pointer-events:none}
-#panel.hasbg::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(#0b0a08b3,#0b0a0866);pointer-events:none}
+#panel.hasbg::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(#0c0f14b3,#0c0f1466);pointer-events:none}
+#panel.hasbg{--bg:#1b1f26;--ink:#eef0f3;--soft:#d3d9e3;--line:#ffffff2e;--fill:#20262fd9;--go:#4fcf95;--late:#ff9068;--link:#9cc8ff;color:var(--ink);color-scheme:dark}
 #panel.hasbg #view{text-shadow:0 1px 4px #000,0 0 10px #000a}
 #panel.hasbg .cta,#panel.hasbg .ln,#panel.hasbg .seg [aria-pressed=true]{text-shadow:none}
-#panel.hasbg .sub,#panel.hasbg .empty,#panel.hasbg .key,#panel.hasbg small,#panel.hasbg #tabs a{color:#e6dcc4}
+#panel.hasbg .sub,#panel.hasbg .empty,#panel.hasbg .key,#panel.hasbg small,#panel.hasbg #tabs a{color:#d3d9e3}
 .bgc{display:flex;justify-content:center;gap:22px;margin:6px 0 0}
 /* табло */
 .board{background:var(--board);color:#f3efe6;border-radius:12px;overflow:hidden}
