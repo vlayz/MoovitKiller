@@ -15,7 +15,7 @@ button{cursor:pointer;background:none;border:0;padding:0;text-align:inherit}
 a{color:inherit;text-decoration:none}
 :focus-visible{outline:3px solid var(--link);outline-offset:2px;border-radius:6px}
 #map{position:fixed;inset:0 0 0 420px;z-index:0;background:var(--fill)}
-#panel{position:fixed;inset:0 auto 0 0;width:420px;background:var(--bg);display:flex;flex-direction:column;z-index:10;border-right:1px solid var(--line)}
+#panel{overflow:hidden;position:fixed;inset:0 auto 0 0;width:420px;background:var(--bg);display:flex;flex-direction:column;z-index:10;border-right:1px solid var(--line)}
 #grip{display:none}
 #view{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:18px 20px 40px;outline:0}
 #tabs{display:flex;padding:10px 12px 0;border-bottom:1px solid var(--line);flex:none}
@@ -38,8 +38,13 @@ h2{font-size:17px;font-weight:700;margin:26px 0 6px}
 .ln.sm{font-size:14px;line-height:20px;min-width:25px;padding:0 5px;border-radius:4px}
 .ln.big{font-size:27px;line-height:42px;min-width:54px;padding:0 10px;border-radius:7px}
 .lns{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
-/* сова зад съдържанието; на iPhone е емоджито на Apple */
-#panel::before{content:"🦉";position:absolute;z-index:-1;right:-28px;bottom:10px;font:300px/1 "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;opacity:.2;pointer-events:none;-webkit-mask-image:radial-gradient(closest-side,#000 55%,transparent);mask-image:radial-gradient(closest-side,#000 55%,transparent)}
+/* собствен фон */
+#bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;filter:brightness(.5);pointer-events:none}
+#panel.hasbg::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(#0b0a08b3,#0b0a0866);pointer-events:none}
+#panel.hasbg #view{text-shadow:0 1px 4px #000,0 0 10px #000a}
+#panel.hasbg .cta,#panel.hasbg .ln,#panel.hasbg .seg [aria-pressed=true]{text-shadow:none}
+#panel.hasbg .sub,#panel.hasbg .empty,#panel.hasbg .key,#panel.hasbg small,#panel.hasbg #tabs a{color:#e6dcc4}
+.bgc{display:flex;justify-content:center;gap:22px;margin:6px 0 0}
 /* табло */
 .board{background:var(--board);color:#f3efe6;border-radius:12px;overflow:hidden}
 .board .r{display:grid;grid-template-columns:auto 1fr auto;gap:0 12px;align-items:center;width:100%;padding:11px 14px;border-top:1px solid #2b2f37}
@@ -149,7 +154,6 @@ h2{font-size:17px;font-weight:700;margin:26px 0 6px}
 #grip i{width:42px;height:5px;border-radius:3px;background:var(--line)}
 #tabs{padding:0 8px}
 #tabs a{font-size:15px;padding:8px 0 10px}
-#panel::before{font-size:240px;right:-16px;bottom:0}
 #view{padding:16px 16px calc(30px + env(safe-area-inset-bottom))}
 .fab{bottom:auto;top:calc(14px + env(safe-area-inset-top))}
 .leaflet-bottom{bottom:52dvh}
