@@ -16,6 +16,8 @@ const I = {
   share: icon('<path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/>'), swap: icon('<path d="M8 4v16M4 16l4 4 4-4M16 20V4M12 8l4-4 4 4"/>'),
   pin: icon('<path d="M12 21s7-6.5 7-12a7 7 0 0 0-14 0c0 5.500 7 12 7 12z"/><circle cx="12" cy="9" r="2.500"/>'), back: icon('<path d="m14 5-7 7 7 7"/>'),
   me: icon('<circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'), stop: icon('<rect x="6" y="3" width="12" height="11" rx="2"/><path d="M12 14v7"/>'),
+  home: icon('<path d="M4 11.500 12 4l8 7.500V20h-5.500v-5h-5v5H4z"/>'), school: icon('<path d="m2 9 10-5 10 5-10 5z"/><path d="M6 11.500V17c3.500 2.700 8.500 2.700 12 0v-5.500"/>'),
+  work: icon('<rect x="3" y="7.500" width="18" height="12.500" rx="2"/><path d="M9 7.500V4.500h6v3M3 13h18"/>'),
 };
 const css = (r) => { const x = D.net.routes[r]; return `--c:#${x[4]};--t:#${x[5]}`; };
 const badge = (r, cls = '') => `<span class="ln ${cls}${D.net.routes[r][3] === 1 ? ' m' : ''}" style="${css(r)}">${esc(D.net.routes[r][1])}</span>`;
@@ -130,7 +132,7 @@ function height(h) { panel.dataset.h = h; }
 
 async function render() {
   const my = ++token, [, page = '', a, b] = location.hash.split('?')[0].split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
-  const pages = { '': home, stops: stopsPage, stop: stopPage, lines: linesPage, line: linePage, trip: tripPage, alerts: alertsPage, go: resultsPage };
+  const pages = { '': home, stops: stopsPage, stop: stopPage, places: placesPage, place: placePage, lines: linesPage, line: linePage, trip: tripPage, alerts: alertsPage, go: resultsPage };
   refresh = null; picking = null; selLayer.clearLayers(); pinLayer.clearLayers();
   tab = { stops: 'stops', stop: 'stops', lines: 'lines', line: 'lines', alerts: 'alerts' }[page] || 'home';
   if (page === 'trip') tab = '';
@@ -175,10 +177,55 @@ function boardRows(groups, max = 99) {
 const stopPlace = (i) => ({ lat: D.net.stops[i][3], lon: D.net.stops[i][4], name: sname(i), stop: i });
 let trip = { from: null, to: null, mode: 'now', day: null, time: null };
 
+/* Вкъщи, Училище, Работа: пазят се само в този браузър */
+const PLACES = { home: 'Вкъщи', school: 'Училище', work: 'Работа' };
+const saved = () => store.get('places', {});
+const savedPlace = (k) => { const p = saved()[k]; return p ? { lat: p.lat, lon: p.lon, name: PLACES[k], k } : null; };
+function setPlace(k, p) {
+  const l = saved(); if (p) l[k] = { lat: p.lat, lon: p.lon, addr: p.me ? 'Записано от местоположението ти' : p.name }; else delete l[k];
+  store.set('places', l);
+  // старият адрес не бива да остава в скорошните маршрути и във формата
+  store.set('recent', store.get('recent', []).filter((x) => x[0].k !== k && x[1].k !== k));
+  for (const q of ['from', 'to']) if (trip[q]?.k === k) trip[q] = null;
+}
+function quickRow() {
+  const l = saved();
+  return `<div class="quick">${Object.entries(PLACES).map(([k, n]) => `<button data-q="${k}"${l[k] ? '' : ' class="new"'}>${I[k]}<span>${n}</span>${l[k] ? '' : '<small>добави</small>'}</button>`).join('')}</div>${Object.keys(l).length ? '<a class="txt qe" href="#/places">Промени местата</a>' : ''}`;
+}
+function bindQuick() {
+  $$('[data-q]').forEach((b) => { b.onclick = async () => {
+    const to = savedPlace(b.dataset.q);
+    if (!to) return go('#/place/' + b.dataset.q);
+    b.disabled = true;
+    // тръгваме от избраното „От“, иначе от мястото, на което си сега
+    const from = trip.picked && trip.from && trip.from.k !== to.k ? trip.from : await locate(true);
+    b.disabled = false;
+    if (!b.isConnected) return;
+    trip.to = to; $('#t').value = to.name;
+    if (!from) { trip.from = null; $('#f').value = ''; $('#f').focus(); return say('Не виждам къде си. Напиши откъде тръгваш.'); }
+    if (D.dist(from.lat, from.lon, to.lat, to.lon) < 120) return say(`Вече си на това място: ${to.name}.`);
+    trip.from = from; readWhen(); startPlan();
+  }; });
+}
+async function placesPage() {
+  const l = saved();
+  view.innerHTML = head('<h1>Моите места</h1>', '<p class="sub">Пазят се само в този браузър.</p>') + `<ul class="list">${Object.entries(PLACES).map(([k, n]) => `<li><a class="it" href="#/place/${k}">${I[k]}<div><strong>${n}</strong><small>${l[k] ? esc(l[k].addr) : 'Не е добавено'}</small></div><span class="d">${l[k] ? 'Промени' : 'Добави'}</span></a></li>`).join('')}</ul>`;
+}
+async function placePage(ok, k) {
+  if (!Object.hasOwn(PLACES, k)) return go('#/places');
+  const cur = saved()[k], n = PLACES[k];
+  view.innerHTML = `${head(`<h1>${n}</h1>`, `<p class="sub">${cur ? 'Сега: ' + esc(cur.addr) : 'Запиши мястото веднъж и после маршрутът е с едно натискане.'}</p>`)}<input class="search" id="pq" type="search" autocomplete="off" aria-label="Адрес за ${n}" placeholder="Адрес, място или спирка"><div id="sug" class="sug"></div>${cur ? '<button class="txt del" id="del">Изтрий това място</button>' : ''}`;
+  if (cur) { pin(cur, n[0]); flyTo(cur.lat, cur.lon); }
+  const q = $('#pq'), done = (p) => { setPlace(k, p); go('#/'); say(p ? `Записано: ${n}.` : `Изтрито: ${n}.`); };
+  q.oninput = () => suggestInto($('#sug'), q.value, done, false); q.onfocus = () => mobile() && height('full');
+  suggestInto($('#sug'), '', done, false);
+  if (cur) $('#del').onclick = () => done(null);
+}
+
 async function home(ok) {
   trip.mode = 'now';
-  view.innerHTML = `<h1 style="margin-bottom:12px">Накъде?</h1>${odForm()}<div id="sug" class="sug"></div><div id="rest"></div>`;
-  bindForm();
+  view.innerHTML = `<h1 style="margin-bottom:12px">Накъде?</h1>${odForm()}<div id="sug" class="sug"></div>${quickRow()}<div id="rest"></div>`;
+  bindForm(); bindQuick();
   const rest = $('#rest');
   const tt = await D.timetable();
   if (!ok()) return;
@@ -188,7 +235,7 @@ async function home(ok) {
     rest.innerHTML = (f.length ? f.map((s) => { const b = D.board(tt, s); return `<h2><a href="#/stop/${encodeURIComponent(D.net.stops[s][0])}">${esc(sname(s))}</a></h2>${b.length ? `<div class="board">${boardRows(b, 4)}</div>` : err('Няма тръгвания в следващия час и половина.')}`; }).join('')
       : '<h2>Любими спирки</h2>' + err('Отвори спирка и натисни звездата. После ще виждаш таблото ѝ направо тук.'))
       + (rec.length ? `<h2>Скорошни маршрути</h2><ul class="list">${rec.map((r, i) => `<li><button class="it" data-rec="${i}"><div><strong>${esc(r[1].name)}</strong><small>от ${esc(r[0].name)}</small></div></button></li>`).join('')}</ul>` : '') + foot;
-    $$('[data-rec]', rest).forEach((x) => { x.onclick = () => { [trip.from, trip.to] = rec[x.dataset.rec]; startPlan(); }; });
+    $$('[data-rec]', rest).forEach((x) => { x.onclick = () => { [trip.from, trip.to] = rec[x.dataset.rec]; readWhen(); startPlan(); }; });
   };
   paint(); refresh = paint;
 }
@@ -201,32 +248,36 @@ function odForm() {
 }
 
 let sugT, sugN = 0;
+/** Показва предложения за q в box и вика pick(място) при избор. */
+function suggestInto(box, text, pick, withSaved = true) {
+  const q = text.trim(), n = ++sugN, rows = [];
+  clearTimeout(sugT);
+  if (q.length < 2) {
+    rows.push(['me', I.me, 'Моето място', ''], ['map', I.pin, 'Избери от картата', 'После натисни мястото']);
+    if (withSaved) for (const k of Object.keys(PLACES)) { const p = savedPlace(k); if (p) rows.push([p, I[k], p.name, saved()[k].addr]); }
+  } else D.searchStops(q, 5).forEach((s) => rows.push([stopPlace(s), I.stop, sname(s), `Спирка ${D.net.stops[s][1]}${D.towards(s) ? ' · към ' + D.towards(s) : ''}`]));
+  const paint = () => {
+    box.innerHTML = `<ul class="list">${rows.map((r, i) => `<li><button type="button" class="it" data-i="${i}">${r[1]}<div><strong>${esc(r[2])}</strong><small>${esc(r[3])}</small></div></button></li>`).join('')}</ul>`;
+    $$('button', box).forEach((b) => { b.onclick = async () => {
+      const r = rows[b.dataset.i][0];
+      if (r === 'me') { const p = await locate(); if (p && box.isConnected) pick(p); }
+      else if (r === 'map') { picking = (p) => { height('mid'); pick(p); }; box.innerHTML = err('Натисни мястото на картата.'); if (mobile()) height('low'); }
+      else pick(r);
+    }; });
+  };
+  paint();
+  if (q.length < 3) return;
+  sugT = setTimeout(async () => {
+    try { const l = await geocode(q); if (n !== sugN || !box.isConnected) return; l.forEach((p) => rows.push([p, I.pin, p.name, p.sub])); if (!rows.length) box.innerHTML = err('Нищо не излезе. Пробвай с улица и номер или с име на спирка.'); else paint(); } catch { /* остават спирките */ }
+  }, 450);
+}
+function readWhen() { if (trip.mode === 'at') { trip.day = $('#day').value; trip.time = $('#time').value || D.clock(D.nowSec()); } }
 function bindForm() {
   const F = $('#f'), T = $('#t'), sug = $('#sug');
   if (!trip.from && me) { trip.from = me; F.value = me.name; }
   const side = (inp) => (inp === F ? 'from' : 'to');
-  const choose = (inp, p) => { trip[side(inp)] = p; inp.value = p.name; sug.innerHTML = ''; picking = null; const o = inp === F ? T : F; if (trip.from && trip.to) startPlan(); else o.focus(); };
-  const suggest = async (inp) => {
-    const q = inp.value.trim(), n = ++sugN, stops = q.length > 1 ? D.searchStops(q, 5) : [];
-    const rows = [];
-    if (q.length < 2) rows.push(['me', I.me, 'Моето място', ''], ['map', I.pin, 'Избери от картата', 'После натисни мястото']);
-    stops.forEach((s) => rows.push([stopPlace(s), I.stop, sname(s), `Спирка ${D.net.stops[s][1]}${D.towards(s) ? ' · към ' + D.towards(s) : ''}`]));
-    const paint = () => {
-      sug.innerHTML = `<ul class="list">${rows.map((r, i) => `<li><button type="button" class="it" data-i="${i}">${r[1]}<div><strong>${esc(r[2])}</strong><small>${esc(r[3])}</small></div></button></li>`).join('')}</ul>`;
-      $$('button', sug).forEach((b) => { b.onclick = async () => {
-        const r = rows[b.dataset.i][0];
-        if (r === 'me') { const p = await locate(); if (p) choose(inp, p); }
-        else if (r === 'map') { picking = (p) => { height('mid'); choose(inp, p); }; sug.innerHTML = err('Натисни мястото на картата.'); if (mobile()) height('low'); }
-        else choose(inp, r);
-      }; });
-    };
-    paint();
-    if (q.length < 3) return;
-    clearTimeout(sugT);
-    sugT = setTimeout(async () => {
-      try { const l = await geocode(q); if (n !== sugN) return; l.forEach((p) => rows.push([p, I.pin, p.name, p.sub])); if (!rows.length) sug.innerHTML = err('Нищо не излезе. Пробвай с улица и номер или с име на спирка.'); else paint(); } catch { /* остават спирките */ }
-    }, 450);
-  };
+  const choose = (inp, p) => { trip[side(inp)] = p; if (inp === F) trip.picked = true; inp.value = p.name; sug.innerHTML = ''; picking = null; const o = inp === F ? T : F; if (trip.from && trip.to) { readWhen(); startPlan(); } else o.focus(); };
+  const suggest = (inp) => suggestInto(sug, inp.value, (p) => choose(inp, p));
   for (const inp of [F, T]) {
     inp.onfocus = () => { inp.select(); if (mobile()) height('full'); suggest(inp); };
     inp.oninput = () => { trip[side(inp)] = null; suggest(inp); };
@@ -235,7 +286,7 @@ function bindForm() {
   $('#mode').onchange = (e) => { trip.mode = e.target.value; $('#at').hidden = trip.mode === 'now'; };
   $('#od').onsubmit = async (e) => {
     e.preventDefault();
-    if (trip.mode === 'at') { trip.day = $('#day').value; trip.time = $('#time').value || D.clock(D.nowSec()); }
+    readWhen();
     for (const inp of [F, T]) if (!trip[side(inp)]) {
       const q = inp.value.trim();
       if (!q) return inp.focus();
@@ -261,7 +312,7 @@ map.on('click', (e) => { if (picking) pickPoint({ lat: e.latlng.lat, lon: e.latl
 const enc = (p) => [p.lat.toFixed(5), p.lon.toFixed(5), p.name].join('~');
 const decP = (q) => { const [a, o, ...n] = (q || '').split('~'); if (!+a || !+o) return null; const p = { lat: +a, lon: +o, name: n.join('~') || 'Точка на картата' }, s = D.near(p.lat, p.lon, 3).find(([i]) => sname(i) === p.name); if (s) p.stop = s[0]; return p; };
 function startPlan() {
-  const { from, to } = trip;
+  const { from, to } = trip; trip.picked = false;
   if (!from.me && !to.me) store.set('recent', [[from, to], ...store.get('recent', []).filter((r) => r[0].name !== from.name || r[1].name !== to.name)].slice(0, 5));
   const q = new URLSearchParams({ f: enc(from), t: enc(to) });
   if (trip.mode === 'at') { q.set('d', trip.day); q.set('h', trip.time); }
