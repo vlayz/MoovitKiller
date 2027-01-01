@@ -428,7 +428,7 @@ async function stopPage(ok, id) {
   const s = D.stopById.get(id);
   if (s == null) { view.innerHTML = head('<h1>Няма такава спирка</h1>', ''); return; }
   const S = D.net.stops[s], lines = D.linesAt(s); let only = null, far = 5400;
-  view.innerHTML = `${head(`<h1>${esc(S[2])}</h1>`, `<p class="sub">№ ${esc(S[1])}${D.towards(s) ? ' · към ' + esc(D.towards(s)) : ''}</p>`, `<button class="ib" data-fav="${esc(S[0])}" aria-pressed="${favs().includes(S[0])}" aria-label="Любима спирка">${I.star}</button><button class="ib" data-share="${esc(S[2])}" aria-label="Прати на приятел">${I.share}</button>`)}<div id="al"></div>
+  view.innerHTML = `${head(`<h1>${esc(S[2])}</h1>`, `<p class="sub">${[S[1] && '№ ' + esc(S[1]), D.towards(s) && 'към ' + esc(D.towards(s))].filter(Boolean).join(' · ')}</p>`, `<button class="ib" data-fav="${esc(S[0])}" aria-pressed="${favs().includes(S[0])}" aria-label="Любима спирка">${I.star}</button><button class="ib" data-share="${esc(S[2])}" aria-label="Прати на приятел">${I.share}</button>`)}<div id="al"></div>
   ${lines.length > 1 ? `<div class="chips" role="group" aria-label="Покажи само линия">${lines.map((r) => `<button data-r="${r}" aria-pressed="false">${badge(r)}</button>`).join('')}</div>` : ''}<div id="bd"><p class="empty">Зареждам таблото…</p></div><p><button class="txt" data-to>Маршрут до тук</button></p>`;
   $('[data-to]').onclick = async () => { trip.to = stopPlace(s); trip.from = await locate(true); trip.mode = 'now'; if (!ok()) return; if (trip.from) startPlan(); else { go('#/'); say('Не виждам къде си. Напиши откъде тръгваш.'); } };
   flyTo(S[3], S[4], Math.max(16, map.getZoom()));
@@ -440,7 +440,7 @@ async function stopPage(ok, id) {
     const bd = g.length ? `<div class="board">${boardRows(g)}</div><p class="key">Светещите минути са на живо от GPS, бледите са по разписание. <s>Зачеркнатото</s> е старият час.</p>` : err(`Няма тръгвания в следващите ${far > 5400 ? '6 часа' : 'час и половина'}.`) + (far > 5400 ? '' : '<button class="txt" id="far">Покажи по-късните</button>');
     put($('#bd'), bd);
     if ($('#far')) $('#far').onclick = () => { far = 21600; paint(); };
-    const al = live.alerts.filter((a) => active(a) && (a.stops.includes(id) || (S[1] && new RegExp('(^|\\D)' + S[1] + '(\\D|$)').test(a.text))));
+    const al = live.alerts.filter((a) => active(a) && (a.stops.includes(id) || hasCode(a.text, S[1])));
     const h = al.map((a) => warn(a)).join(''); if ($('#al').dataset.n !== String(al.length)) { $('#al').innerHTML = h; $('#al').dataset.n = al.length; }
   };
   $$('.chips button').forEach((b) => { b.onclick = () => { const r = +b.dataset.r; only = only === r ? null : r; $$('.chips button').forEach((x) => x.setAttribute('aria-pressed', +x.dataset.r === only)); paint(); }; });
@@ -466,7 +466,7 @@ async function linePage(ok, id) {
   for (const p of D.routePats[r]) { const k = D.net.patterns[p][1], n = tt.pats[p].start.length, o = by.get(k); if (!o || n > o.n) by.set(k, { p, n: n, sum: (o?.sum || 0) + n }); else o.sum += n; }
   let dirs = [...by].map(([h, o]) => ({ h, ...o })).sort((a, b) => b.sum - a.sum); if (dirs[0].sum) dirs = dirs.filter((d) => d.sum);
   const R = D.net.routes[r]; let cur = 0;
-  view.innerHTML = `${head(`<h1><span class="ln big${R[3] === 1 ? ' m' : ''}" style="${css(r)}">${esc(R[1])}</span></h1>`, `<p class="sub" id="cnt"></p>`, `<button class="ib" data-share="Линия ${esc(R[1])}" aria-label="Прати на приятел">${I.share}</button>`)}<div id="al">${live.alerts.filter((a) => active(a) && a.routes.includes(id)).map(warn).join('')}</div><div class="seg">${dirs.map((d, i) => `<button data-d="${i}" aria-pressed="${!i}">към ${esc(d.h)}</button>`).join('')}</div><ol class="tl" id="tl"></ol>`;
+  view.innerHTML = `${head(`<h1><span class="ln big${R[3] === 1 ? ' m' : ''}" style="${css(r)}">${esc(R[1])}</span></h1>`, `<p class="sub" id="cnt"></p>`, `<button class="ib" data-share="Линия ${esc(R[1])}" aria-label="Прати на приятел">${I.share}</button>`)}<div id="al">${live.alerts.filter((a) => active(a) && a.routes.includes(id)).map((a) => warn(a)).join('')}</div><div class="seg">${dirs.map((d, i) => `<button data-d="${i}" aria-pressed="${!i}">към ${esc(d.h)}</button>`).join('')}</div><ol class="tl" id="tl"></ol>`;
   focus(r);
   const count = () => { const n = live.vehicles.filter((v) => v.route === id).length; $('#cnt').textContent = R[3] === 1 ? 'Метрото няма живи данни, часовете са по разписание' : n ? (n === 1 ? '1 превозно средство' : n + ' превозни средства') + ' в движение' : 'Сега няма превозни средства в движение'; };
   const show = async () => {
@@ -507,11 +507,18 @@ async function tripPage(ok, id) {
 /* ================= промени ================= */
 const active = (a, t = D.nowSec()) => !a.periods.length || a.periods.some(([s, e]) => (!s || s <= t) && (!e || e >= t));
 const aRoutes = (a) => a.routes.map((x) => D.routeById.get(x)).filter((x) => x != null);
-const warn = (a) => `<details class="warn"><summary>${esc(a.title || 'Има промяна')}</summary><p>${esc(a.text)}</p></details>`;
+// номер на спирка в текста, но не година, дата или час („2026 г.“, „04:30“)
+const hasCode = (text, c) => /^\d{4}$/.test(c) && new RegExp('(^|[^\\d.:])' + c + '(?![\\d:]|\\.\\d|\\s*г(\\.|\\s|$))').test(text);
+/** Съобщенията идват без заглавие: показваме началото, а целият текст се отваря с натискане. */
+const warn = (a, cls = 'warn') => {
+  const short = a.title || a.text.split('\n')[0], cut = short.length > 130 ? short.slice(0, 130).replace(/\s+\S*$/, '') + '…' : short;
+  return cut === a.text ? `<p class="${cls}">${esc(cut)}</p>` : `<details class="${cls}"><summary>${esc(cut)}</summary><p>${esc(a.text)}</p></details>`;
+};
 async function alertsPage() {
+  view.innerHTML = '<h1 style="margin-bottom:8px">Промени в движението</h1><div id="als"></div>';
   const paint = () => {
     const l = live.alerts.filter((a) => active(a) || a.periods.some(([s]) => s > D.nowSec()));
-    view.innerHTML = '<h1 style="margin-bottom:8px">Промени в движението</h1>' + (l.length ? l.map((a) => `<article class="al"><div class="lns">${aRoutes(a).map((r) => badge(r)).join('')}</div>${a.title ? `<strong>${esc(a.title)}</strong>` : ''}<p>${esc(a.text)}</p></article>`).join('') : err(live.aAt ? 'Сега няма обявени промени.' : 'Зареждам…'));
+    put($('#als'), l.length ? l.map((a) => `<article class="al"><div class="lns">${aRoutes(a).map((r) => badge(r)).join('')}</div>${warn(a, 'am')}</article>`).join('') : err(live.aAt ? 'Сега няма обявени промени.' : 'Зареждам…'));
   };
   paint(); alertsPage.paint = paint;
 }

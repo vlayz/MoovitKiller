@@ -261,7 +261,8 @@ export function fold(s) {
 let index = null;
 export function searchStops(q, max = 12) {
   index ||= net.stops.map((s, i) => ({ i, f: ' ' + fold(s[2]), n: atStop[i].length }));
-  const words = fold(q).split(' ').filter(Boolean);
+  let words = fold(q).split(' ').filter(Boolean);
+  const main = words.filter((w) => !['jk', 'ul', 'bul', 'kv', 'pl'].includes(w)); if (main.length) words = main; // „жк Дружба“ = „Дружба“
   if (!words.length) return [];
   const code = /^\d{1,4}$/.test(q.trim()) ? q.trim().padStart(4, '0') : null, out = [];
   for (const e of index) {

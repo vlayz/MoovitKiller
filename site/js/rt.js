@@ -52,7 +52,7 @@ export function parseTrips(buf) {
 }
 
 export function parseAlerts(buf) {
-  const out = [];
+  const out = [], seen = new Map();
   for (const e of entities(buf)) {
     if (!e[5]) continue;
     const a = obj(e[5][0]);
@@ -62,11 +62,15 @@ export function parseAlerts(buf) {
       return pick ? plain(str(pick[1])) : '';
     };
     const ent = (a[5] || []).map((x) => obj(x));
-    out.push({
+    const x = {
       id: str(e[1]), title: text(a[10]), text: text(a[11]),
       routes: [...new Set(ent.map((x) => str(x[2])).filter(Boolean))], stops: [...new Set(ent.map((x) => str(x[5])).filter(Boolean))],
       periods: (a[1] || []).map((x) => { const o = obj(x); return [o[1]?.[0] || 0, o[2]?.[0] || 0]; }),
-    });
+    };
+    // градът праща едно и също съобщение по веднъж за всяка линия: събираме ги в едно
+    const key = x.title + '|' + x.text + '|' + x.periods.join(';'), o = seen.get(key);
+    if (o) { o.routes = [...new Set([...o.routes, ...x.routes])]; o.stops = [...new Set([...o.stops, ...x.stops])]; continue; }
+    seen.set(key, x); out.push(x);
   }
   return out;
 }
