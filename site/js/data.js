@@ -131,8 +131,10 @@ export async function pathOf(p) {
 export function adopt(tt) {
   if (!tt.now || tt.seen === live.tAt || !fresh()) return;
   tt.seen = live.tAt;
-  for (const [id, u] of live.trips) {
-    if (tt.trips.has(id) || !u.st.length || u.cancelled) continue;
+  for (const [id, x] of live.trips) {
+    if (tt.trips.has(id) || x.cancelled) continue;
+    const u = { route: x.route, st: x.st.filter(([s]) => stopById.has(s)) }; // спирки, които градът е махнал от списъка, прескачаме
+    if (!u.st.length) continue;
     const r = routeById.get(u.route); if (r == null) continue;
     const ends = routePats[r].filter((p) => { const q = net.patterns[p][2], o = q.length - u.st.length; return o >= 0 && u.st.every(([s], j) => net.stops[q[o + j]][0] === s); });
     if (!ends.length) { const np = newPattern(tt, r, u.st); if (np < 0) continue; ends.push(np); }
