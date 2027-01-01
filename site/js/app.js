@@ -1,7 +1,7 @@
 import * as D from './data.js';
 import { live, startLive, wantTrips, wanted, freshTrips } from './rt.js';
 import { plan } from './planner.js';
-import { hasBg, loadBg, setBg, clearBg } from './bg.js';
+import { loadBg } from './bg.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), panel = $('#panel');
@@ -166,13 +166,6 @@ view.addEventListener('click', (e) => {
   if (e.target.closest('[data-retry]')) render();
   const sh = e.target.closest('[data-share]');
   if (sh) share(sh.dataset.share);
-  const bg = e.target.closest('[data-bg]');
-  if (bg?.dataset.bg === 'off') clearBg().then(() => refresh?.());
-  if (bg?.dataset.bg === 'pick') {
-    const i = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,video/*' });
-    i.onchange = async () => { const m = i.files[0] && await setBg(i.files[0]); if (m) say(m); refresh?.(); };
-    i.click();
-  }
   const f = e.target.closest('[data-fav]');
   if (f) { const l = favs(), id = f.dataset.fav, on = l.includes(id); store.set('favs', on ? l.filter((x) => x !== id) : [...l, id]); f.setAttribute('aria-pressed', !on); }
 });
@@ -183,7 +176,7 @@ const favs = () => store.get('favs', []);
 
 /* ================= общи парчета ================= */
 const stopItem = (s, right = '') => `<li><a class="it" href="#/stop/${encodeURIComponent(D.net.stops[s][0])}"><div><strong>${esc(sname(s))}</strong><small>${D.net.stops[s][1] ? '№ ' + esc(D.net.stops[s][1]) : ''}${D.towards(s) ? ' · към ' + esc(D.towards(s)) : ''}</small><span class="lns">${D.linesAt(s).slice(0, 12).map((r) => badge(r, 'sm')).join('')}</span></div>${right}</a></li>`;
-const foot = () => `<p class="foot">made by vlayyyyyyz</p><div class="bgc"><button class="txt" data-bg="pick">${hasBg() ? 'Смени фона' : 'Сложи свой фон'}</button>${hasBg() ? '<button class="txt" data-bg="off">Махни фона</button>' : ''}</div>`;
+const foot = () => `<p class="foot">made by vlayyyyyyz</p>`;
 function boardRows(groups, max = 99) {
   return groups.slice(0, max).map((g) => {
     const f = g.deps[0], more = g.deps.slice(1, 3).map((d) => { const m = mins(d.t); return m < 60 ? m : D.clock(d.t); });
